@@ -302,7 +302,7 @@ fn a_misspelled_setting_stops_the_load_instead_of_leaving_machines_on_ssh() {
         Engine::load(&path, Arc::new(MemorySecrets::default()))
     };
     let entry = r#"{ "identity": "reader", "machines": {} }"#;
-    for key in ["nativeMetric", "native_metrics", "NativeMetrics", "metrics"] {
+    for key in ["nativeMetric", "native_metrics", "nativMeetrics", "telemetry"] {
         let error = load(&format!(r#"{{ "{key}": {entry} }}"#)).unwrap_err().to_string();
         assert!(error.contains(key), "{error}");
     }

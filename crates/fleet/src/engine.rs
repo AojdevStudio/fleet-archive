@@ -143,7 +143,7 @@ impl Engine {
         let config = match std::fs::read_to_string(&config_path) {
             Ok(text) => {
                 let invalid = |e: String| EngineError::Storage(format!("{}: {e}", config_path.display()));
-                crate::native::check_spelling(&text).map_err(invalid)?;
+                crate::native::check_key(&text).map_err(invalid)?;
                 serde_json::from_str(&text).map_err(|e| invalid(e.to_string()))?
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => AppConfig::default(),

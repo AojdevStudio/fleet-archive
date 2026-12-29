@@ -265,21 +265,27 @@ fn slots<'a>(nodes: &NodeMatch<'a>, inventory: &'a Inventory, plan: &FleetPlanIn
 }
 
 /// Matches an onboarded host that nothing else identified to the tailnet node at its reporter's
-/// pinned address. It names the node only, and says nothing about where SSH would go. A node
-/// another host already has stays with that host.
+/// pinned address. It names the node only, and says nothing about where SSH would go. A host with
+/// an inventory `tailnet` value keeps that value's answer, a node another host has stays with it, and
+/// an address two hosts report from names neither, so inventory order never decides.
 fn match_reporters<'a>(slots: &mut [Slot<'a>], nodes: &NodeMatch<'a>, native: &crate::native::NativeMetrics) {
     let mut taken: HashSet<&str> = slots
         .iter()
         .filter_map(|s| s.named)
         .map(|p| p.node_id.as_str())
         .collect();
+    let mut claims: HashMap<String, usize> = HashMap::new();
+    for ip in slots.iter().filter_map(|s| native.machines.get(&s.host.id)?.ip()) {
+        *claims.entry(ip).or_default() += 1;
+    }
     for slot in slots {
-        let unmatched = slot.named.is_none() && !slot.self_node && slot.identity_error.is_none();
+        let unmatched =
+            slot.named.is_none() && slot.host.tailnet.is_none() && !slot.self_node && slot.identity_error.is_none();
         let Some(ip) = native
             .machines
             .get(&slot.host.id)
             .and_then(crate::native::NativeEndpoint::ip)
-            .filter(|_| unmatched)
+            .filter(|ip| unmatched && claims.get(ip) == Some(&1))
         else {
             continue;
         };

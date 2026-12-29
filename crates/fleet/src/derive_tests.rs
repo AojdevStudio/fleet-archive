@@ -1191,6 +1191,59 @@ fn a_reporters_address_names_an_unmatched_hosts_node_only() {
     }
 }
 
+/// Two onboarded hosts, in either inventory order: an address both report from names neither, and
+/// an explicit `tailnet` value that matches nothing stays unmatched.
+#[test]
+fn a_reporters_address_never_overrides_a_pin_or_depends_on_inventory_order() {
+    let ids = |tailnet: Option<&str>, addresses: [&str; 2], reversed: bool| {
+        let mut f = Fixture::new();
+        with_inventory(&mut f);
+        let Some(Ok(inventory)) = &mut f.plan.inventory else {
+            panic!("the fixture has an inventory")
+        };
+        let mut first = inventory.hosts.remove(0);
+        first.runners.clear();
+        first.ssh_target = Some("lan-a".into());
+        first.id = "first".into();
+        first.tailnet = tailnet.map(str::to_string);
+        let mut second = first.clone();
+        second.id = "second".into();
+        second.ssh_target = Some("lan-b".into());
+        second.tailnet = None;
+        inventory.hosts = vec![first, second];
+        if reversed {
+            inventory.hosts.reverse();
+        }
+        f.obs.tailscale.last_good_mut().unwrap().value.peers = vec![TailnetPeer {
+            ips: vec!["100.64.0.7".into()],
+            ..peer("nOther", "other", "linux", true)
+        }];
+        let machines = ["first", "second"].into_iter().zip(addresses).map(|(id, ip)| {
+            let endpoint = crate::native::NativeEndpoint {
+                addr: format!("{ip}:9443"),
+                name: format!("{id}.test"),
+                trust: "ca.pem".into(),
+            };
+            (id.to_string(), endpoint)
+        });
+        f.config.native_metrics = Some(crate::native::NativeMetrics {
+            identity: "reader".into(),
+            machines: machines.collect(),
+        });
+        let mut ids: Vec<String> = f.view().machines.into_iter().map(|m| m.id).collect();
+        ids.sort();
+        ids
+    };
+    for reversed in [false, true] {
+        let both = ids(None, ["100.64.0.7", "100.64.0.7"], reversed);
+        assert_eq!(both, ["inv:first", "inv:second"]);
+        let pinned = ids(Some("nPinned"), ["100.64.0.7", "100.64.0.9"], reversed);
+        assert_eq!(pinned, ["inv:first", "inv:second"]);
+        let free = ids(None, ["100.64.0.7", "100.64.0.9"], reversed);
+        assert_eq!(free, ["inv:second", "ts:nOther"]);
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(300))]
 

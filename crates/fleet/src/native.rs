@@ -48,20 +48,18 @@ pub struct NativeEndpoint {
     pub trust: String,
 }
 
-/// Refuses a misspelled `nativeMetrics`. The settings ignore keys they don't know, and ignoring this
-/// one would leave every machine it names on SSH.
-pub(crate) fn check_spelling(settings: &str) -> Result<(), String> {
-    let keys: BTreeMap<String, serde::de::IgnoredAny> = match serde_json::from_str(settings) {
-        Ok(keys) => keys,
-        // The settings' own parse reports what is wrong.
-        Err(_) => return Ok(()),
-    };
-    let like = |key: &str| {
-        let key = key.to_lowercase();
-        key.contains("native") || key.contains("metric")
-    };
-    match keys.keys().find(|key| *key != "nativeMetrics" && like(key)) {
-        Some(key) => Err(format!("\"{key}\" isn't a setting. Write nativeMetrics.")),
+/// Refuses onboarding settings under any key but `nativeMetrics`. The settings ignore keys they don't
+/// know, and ignoring this one would leave every machine it names on SSH. What the value holds
+/// decides, not how close the key's spelling is.
+pub(crate) fn check_key(settings: &str) -> Result<(), String> {
+    // The settings' own parse reports text that isn't a JSON object.
+    let keys: BTreeMap<String, serde_json::Value> = serde_json::from_str(settings).unwrap_or_default();
+    let onboards = |value: &serde_json::Value| value.get("identity").or(value.get("machines")).is_some();
+    match keys
+        .iter()
+        .find(|(key, value)| *key != "nativeMetrics" && onboards(value))
+    {
+        Some((key, _)) => Err(format!("\"{key}\" isn't a setting. Write nativeMetrics.")),
         None => Ok(()),
     }
 }
