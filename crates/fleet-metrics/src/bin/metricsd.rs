@@ -10,14 +10,15 @@ use fleet_metrics::endpoint::{Endpoint, allowed, check_local, limits};
 use fleet_metrics::{DEADLINE, PATH, Sample, now_ms};
 use fleet_sched::worker::MetricsReader;
 use futures_util::{SinkExt, StreamExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, watch};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::accept_hdr_async_with_config;
-use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::{Error, Message};
 
 #[derive(Debug, Parser)]
 #[command(about = "Stream local machine metrics over mutually authenticated WSS")]
@@ -104,11 +105,28 @@ async fn stream(socket: TcpStream, tls: TlsAcceptor, mut samples: watch::Receive
 
     // Start with a new sample even if the last one predates the handshake.
     samples.mark_unchanged();
+    // Only a delivered sample moves this, so control frames cannot keep a silent feed open.
+    let mut deadline = Instant::now() + DEADLINE;
     loop {
         tokio::select! {
-            // This is a receive-only feed for the client. No application input is accepted.
-            _ = ws.next() => return Ok(()),
-            changed = timeout(DEADLINE, samples.changed()) => changed??,
+            // An expired deadline must win over a peer that always has a frame waiting.
+            biased;
+            changed = timeout_at(deadline, samples.changed()) => changed??,
+            incoming = ws.next() => match incoming {
+                // tungstenite queues the Pong and sends it on the next read or write.
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                Some(Ok(Message::Close(_))) => {
+                    // Send the queued Close reply, then end TLS cleanly.
+                    timeout_at(deadline, async {
+                        ws.flush().await?;
+                        Ok::<_, Error>(ws.get_mut().shutdown().await?)
+                    })
+                    .await??;
+                    return Ok(());
+                }
+                // This is a receive-only feed for the client. No application input is accepted.
+                _ => return Ok(()),
+            },
         }
         let text = {
             let current = samples.borrow_and_update();
@@ -117,6 +135,7 @@ async fn stream(socket: TcpStream, tls: TlsAcceptor, mut samples: watch::Receive
             serde_json::to_string(sample)?
         };
         timeout(DEADLINE, ws.send(Message::text(text))).await??;
+        deadline = Instant::now() + DEADLINE;
     }
 }
 
@@ -124,7 +143,7 @@ async fn stream(socket: TcpStream, tls: TlsAcceptor, mut samples: watch::Receive
 mod tests {
     use std::path::Path;
 
-    use tokio::time::{Instant, interval};
+    use tokio::time::interval;
     use tokio_tungstenite::client_async_with_config;
 
     use super::*;
