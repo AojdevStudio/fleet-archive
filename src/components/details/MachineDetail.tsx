@@ -15,7 +15,7 @@ import { FixWithAgent } from "./SendToT3";
 import { OperationCard, operationIssue, useChange } from "./changes";
 import { ChangePanel } from "./ReviewCard";
 import { HOST_KIND_META } from "../../lib/hosts";
-import { HealthMeters, PageHeader } from "./shared";
+import { HealthMeters, NativeMeters, PageHeader } from "./shared";
 import { MachineChanges } from "./MachineChanges";
 import { MachineDiagnostics } from "./MachineDiagnostics";
 import { MachineFacts } from "./MachineFacts";
@@ -67,7 +67,7 @@ export function MachineDetail({ machine: m, view }: { machine: MachineView; view
       </Card> : m.description && <p className="mt-3 whitespace-pre-wrap break-words text-[12.5px] text-ink-2 selectable">{m.description}</p>}
       <div className="mt-8 space-y-3"><MachineLoadLine machine={m} broker={view.broker} />
         <MachineGlance m={m} tailnetAsOf={view.tailnet.asOf} />
-        {m.health && <HealthMeters h={m.health} />}
+        {m.native ? <NativeMeters machine={m} /> : m.health && <HealthMeters h={m.health} />}
       </div>
 
       {op && requestTargetsMachine(op.request, m) && <OperationCard view={view} op={op} issue={operationIssue(view)} />}
@@ -166,8 +166,8 @@ function ConnectionNotice({ view, m, issue }: { view: FleetView; m: MachineView;
   switch (c.kind) {
     case "stale":
       return (
-        <Callout tone="warn" title={`Showing the last ${m.thisMac ? "local" : "SSH"} read, from ${timeAgo(c.checkedAt, now)}`}>
-          {body(`${c.reason} Health below is not current.`)}
+        <Callout tone="warn" title={`Showing the last ${m.native ? "reading" : m.thisMac ? "local read" : "SSH read"}, from ${timeAgo(c.checkedAt, now)}`}>
+          {body(`${c.reason} ${m.native ? "The usage shown" : "Health below"} is not current.`)}
         </Callout>
       );
     case "offline":
@@ -179,7 +179,7 @@ function ConnectionNotice({ view, m, issue }: { view: FleetView; m: MachineView;
     case "error":
       // The inventory check reports the same failure above.
       if (m.desired?.error === c.detail) return null;
-      return <Callout tone="bad" title={m.thisMac ? "Couldn't read this Mac" : "Couldn't read this machine over SSH"}>{body(c.detail)}</Callout>;
+      return <Callout tone="bad" title={m.native ? "Couldn't read this machine over Fleet's own connection" : m.thisMac ? "Couldn't read this Mac" : "Couldn't read this machine over SSH"}>{body(c.detail)}</Callout>;
     default:
       return null;
   }

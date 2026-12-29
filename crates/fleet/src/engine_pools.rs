@@ -1,6 +1,7 @@
 //! runner-up central pools: one read-only SSH read of the coordinator per poll,
 //! or a local read when the coordinator is this Mac.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -31,7 +32,7 @@ impl Engine {
             self.obs.write_locked().pools = None;
             return;
         };
-        let local_hosts = self.resolve_ssh_hosts(&inventory).await.this_mac;
+        let local_hosts = self.resolve_ssh_hosts(&inventory, &BTreeSet::new()).await.this_mac;
         let ssh = self.pool_source.clone();
         let local: Arc<dyn PoolSource> = self.this_mac.clone();
         let read = runner_up.clone();

@@ -53,6 +53,7 @@ pub fn dataset(now: DateTime<Utc>) -> (AppConfig, Observations) {
         slopalytics_url: None,
         t3_project: None,
         broker: None,
+        native_metrics: None,
         machine_preferences: Default::default(),
     };
 

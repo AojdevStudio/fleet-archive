@@ -183,7 +183,8 @@ Check kinds:
 - `refresh`: refresh Tailscale and SSH observations. Without `machine`, also refresh watched
   GitHub runners and job scans. A machine-scoped request refreshes SSH for that machine only.
 - `inventory`: read GitHub and SSH facts and compare them with the inventory, for all enabled
-  inventory machines or the specified inventory machine.
+  inventory machines or the specified inventory machine. A machine on Fleet's own connection
+  (`nativeMetrics`) isn't read over SSH, so it is listed in `result.skipped`.
 - `doctor`: run the runner checks (read-only prerequisite and configuration checks) for all
   enabled inventory machines or the specified inventory machine.
 

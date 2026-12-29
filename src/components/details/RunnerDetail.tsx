@@ -107,6 +107,7 @@ export function RunnerDetail({ runner: r, view }: { runner: RunnerView; view: Fl
           ] : []} footer={local ? `As of ${timeAgo(local.asOf, now)}${local.stale ? " (stale)" : ""}`
             : r.desired?.status?.serviceState != null ? `Last check: service ${r.desired.status.serviceState}${r.desired.status.version != null ? `, runner ${r.desired.status.version}` : ""}.`
             : placeDetail ? "runner-up runs it in a place, so no SSH read covers it."
+            : machine?.native ? "Not read. Its machine reports over Fleet's own connection, which doesn't cover runner services."
             : `No SSH read yet. Check ${machine?.displayName ?? "its machine"} to see local details.`} />
         </div>
       </Section>

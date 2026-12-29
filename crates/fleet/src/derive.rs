@@ -56,7 +56,7 @@ pub(crate) fn derive_without_issues(
     now: DateTime<Utc>,
     source: DataSource,
 ) -> FleetView {
-    let plan = observed_plan(plan, obs, now);
+    let plan = observed_plan(plan, obs, config.native_metrics.as_ref(), now);
     let plan = &plan;
     let checked = machines::Checked::build(plan);
     let gh = GithubIndex::build(config, obs, now);
@@ -152,10 +152,18 @@ fn link_places(
 }
 
 /// The latest SSH reads also inform drift, without changing stored reviews.
-fn observed_plan(plan: &FleetPlanInputs, obs: &Observations, now: DateTime<Utc>) -> FleetPlanInputs {
+fn observed_plan(
+    plan: &FleetPlanInputs,
+    obs: &Observations,
+    native: Option<&crate::native::NativeMetrics>,
+    now: DateTime<Utc>,
+) -> FleetPlanInputs {
     let mut plan = plan.clone();
     if let (Some(Ok(inventory)), Some(snapshot)) = (&plan.inventory, &mut plan.snapshot) {
         for host in &inventory.hosts {
+            if native.is_some_and(|n| n.machines.contains_key(&host.id)) {
+                continue;
+            }
             let Some(observation) = obs
                 .machines
                 .get(&inventory_machine_key(&host.id))
@@ -326,9 +334,11 @@ fn takes_jobs_from(runner: &GhRunner, repo: &str) -> bool {
         .is_none_or(|repository| repository.eq_ignore_ascii_case(repo))
 }
 
-fn connection(
+/// One source's read as a connection. A read older than `stale_after` is `overdue`.
+fn connection<T>(
     peer: Option<&TailnetPeer>,
-    observation: Option<&MachineObservation>,
+    polled: Option<&Polled<T>>,
+    (stale_after, overdue): (Duration, &str),
     now: DateTime<Utc>,
 ) -> MachineConnection {
     if let Some(peer) = peer.filter(|p| !p.online) {
@@ -336,18 +346,18 @@ fn connection(
             last_seen: peer.last_seen,
         };
     }
-    let Some(observation) = observation else {
+    let Some(polled) = polled else {
         return MachineConnection::Pending;
     };
-    let report = observation.report.last_good();
-    let error = observation.report.error();
+    let report = polled.last_good();
+    let error = polled.error();
     match (report, error) {
-        (Some(report), None) if now - report.at <= SSH_STALE_AFTER => {
+        (Some(report), None) if now - report.at <= stale_after => {
             MachineConnection::Connected { checked_at: report.at }
         }
         (Some(report), error) => MachineConnection::Stale {
             checked_at: report.at,
-            reason: error.map_or_else(|| "No recent SSH check.".into(), |e| e.value.clone()),
+            reason: error.map_or_else(|| overdue.into(), |e| e.value.clone()),
         },
         (None, Some(error)) => MachineConnection::Error {
             detail: error.value.clone(),

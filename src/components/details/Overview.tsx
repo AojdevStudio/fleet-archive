@@ -6,8 +6,8 @@ import type { MachineView } from "../../bindings/MachineView";
 import type { OsFamily } from "../../bindings/OsFamily";
 import { useNow } from "../../hooks";
 import { checksSummary, machineCards, shownCheck, type MachineCard, type ShownCheck } from "../../lib/checks";
-import { formatPercent, formatUptime, plural, timeAgo } from "../../lib/format";
-import { diskUsedFraction, memoryUsedFraction, primaryDisk } from "../../lib/health";
+import { formatUptime, plural, timeAgo } from "../../lib/format";
+import { machineUse, type ResourceUse } from "../../lib/health";
 import { boardModel, environmentMachines, shownBoard } from "../../lib/loadBalancing";
 import { eventStyle, monitoringMachine } from "../../lib/monitoring";
 import { allRunners, type Selection } from "../../lib/nav";
@@ -177,27 +177,23 @@ function lastSeen(m: MachineView, now: number): string {
 }
 
 function Usage({ m, now }: { m: MachineView; now: number }) {
-  const h = m.health;
-  if (!h) return <p className="mt-3 text-[12px] text-ink-2">No usage read yet</p>;
-  const rows: [string, number | null][] = [
-    ["CPU", h.cpuPercent === null ? null : h.cpuPercent / 100],
-    ["Memory", memoryUsedFraction(h)],
-    ["Disk", diskUsedFraction(primaryDisk(h))],
-  ];
+  const use = machineUse(m);
+  if (!use) return <p className="mt-3 text-[12px] text-ink-2">No usage read yet</p>;
+  const rows: [string, ResourceUse][] = [["CPU", use.cpu], ["Memory", use.memory], ["Disk", use.disk]];
   return (
     <div className="mt-3">
       <dl className="space-y-1.5 text-[12px]">
-        {rows.map(([label, fraction]) => (
+        {rows.map(([label, { text, used }]) => (
           <div key={label} className="grid grid-cols-[56px_minmax(0,1fr)_60px] items-center gap-2">
             <dt className="text-ink-2">{label}</dt>
             <dd className="contents">
-              {fraction === null ? <span /> : <Meter plain fraction={fraction} stale={h.stale} />}
-              <span className="text-right text-ink-2 tabular">{fraction === null ? "Not read" : formatPercent(fraction * 100)}</span>
+              {used !== null && <Meter plain fraction={used} stale={use.stale} />}
+              <span className={`text-right text-ink-2 tabular ${used === null ? "col-span-2" : ""}`}>{text}</span>
             </dd>
           </div>
         ))}
       </dl>
-      {h.stale && <p className="mt-1.5 text-[11.5px] text-warn">Old usage, read {timeAgo(h.asOf, now)}</p>}
+      {use.stale && <p className="mt-1.5 text-[11.5px] text-warn">Old usage, read {timeAgo(use.asOf, now)}</p>}
     </div>
   );
 }

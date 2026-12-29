@@ -14,6 +14,17 @@ pub fn collect_snapshot(
     remote: &dyn FleetRemote,
     host_id: Option<&str>,
 ) -> Result<FleetSnapshot, LookupError> {
+    collect_snapshot_except(inventory, github, remote, host_id, &BTreeSet::new())
+}
+
+/// [`collect_snapshot`] without contacting the `unread` hosts, which are recorded as not read.
+pub fn collect_snapshot_except(
+    inventory: &Inventory,
+    github: &dyn FleetGithub,
+    remote: &dyn FleetRemote,
+    host_id: Option<&str>,
+    unread: &BTreeSet<String>,
+) -> Result<FleetSnapshot, LookupError> {
     let hosts = inventory.selected_hosts(host_id)?;
     let mut snapshot = FleetSnapshot::default();
     let group = inventory.organization.runner_group.as_deref();
@@ -35,6 +46,12 @@ pub fn collect_snapshot(
         Err(e) => snapshot.github_error = Some(e.0),
     }
     for host in hosts {
+        if unread.contains(&host.id) {
+            snapshot
+                .host_errors
+                .insert(host.id.clone(), "Not read over SSH.".into());
+            continue;
+        }
         match remote.probe(host) {
             Ok(local) => snapshot.local.extend(local),
             Err(e) => {

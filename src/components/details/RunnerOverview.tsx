@@ -122,7 +122,7 @@ function PlanLine({ view }: { view: FleetView }) {
         ? "Checking GitHub and each machine against the inventory…"
         : p.checkedAt
           ? `Compared with ${p.inventoryPath} ${timeAgo(p.checkedAt, now)}.`
-          : "Not compared with the inventory yet. Check now reads GitHub and each machine over SSH; it never changes anything."}
+          : "Not compared with the inventory yet. Check now reads GitHub, and over SSH each machine that isn't on Fleet's own connection. It never changes anything."}
     </p>
   );
 }

@@ -127,6 +127,8 @@ mod issues;
 mod machines;
 #[path = "engine_monitoring.rs"]
 mod monitoring;
+#[path = "engine_native.rs"]
+mod native;
 #[path = "engine_orgs.rs"]
 mod orgs;
 #[path = "engine_pools.rs"]
@@ -139,8 +141,12 @@ impl Engine {
     pub fn load(config_path: impl Into<PathBuf>, secrets: Arc<dyn SecretStore>) -> Result<Self, EngineError> {
         let config_path = config_path.into();
         let config = match std::fs::read_to_string(&config_path) {
-            Ok(text) => serde_json::from_str(&text)
-                .map_err(|e| EngineError::Storage(format!("{}: {e}", config_path.display())))?,
+            Ok(text) => {
+                let invalid = |e: String| EngineError::Storage(format!("{}: {e}", config_path.display()));
+                let config = serde_json::from_str(&text).map_err(|e| invalid(e.to_string()))?;
+                crate::native::check_keys(&text).map_err(invalid)?;
+                config
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => AppConfig::default(),
             Err(e) => return Err(EngineError::Storage(e.to_string())),
         };

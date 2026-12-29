@@ -1,7 +1,7 @@
 import type { MachineView } from "../../bindings/MachineView";
 import { diagnosticSummary, diagnosticWarnings } from "../../lib/diagnostics";
 import { byteUnits, formatBytes, formatPercent, formatUptime, timeAgo } from "../../lib/format";
-import { diskUsedFraction, memoryUsedFraction, primaryDisk } from "../../lib/health";
+import { diskUsedFraction, machineUse, memoryUsedFraction, primaryDisk } from "../../lib/health";
 import { useNow } from "../../hooks";
 import { machineDot, machineSummary, machineTooltip, THIS_MAC } from "../../lib/status";
 import { useUi } from "../../store";
@@ -38,6 +38,8 @@ export function MachineTable({ machines, runnerLists, columnLabel = "Machine" }:
         const h = m.health;
         const memory = memoryUsedFraction(h);
         const disk = primaryDisk(h);
+        const use = machineUse(m);
+        const native = m.native ? use : null;
         return (
           <LinkRow
             key={m.id}
@@ -49,15 +51,15 @@ export function MachineTable({ machines, runnerLists, columnLabel = "Machine" }:
                 <span className="block truncate font-medium">{m.displayName}</span>
                 <span className="block truncate font-mono text-[11px] text-ink-2">{m.desired?.host.platform ?? m.os ?? m.host}</span>
                 {m.thisMac && <span className="block truncate text-[11px] text-accent">{THIS_MAC}</span>}
-                {h?.stale && <span className="block text-[11px] text-warn">as of {timeAgo(h.asOf, now)}</span>}
+                {use?.stale && <span className="block text-[11px] text-warn">as of {timeAgo(use.asOf, now)}</span>}
               </span>
             </>}
           >
             <td className="px-3 py-2.5"><div className="flex flex-wrap items-center gap-2"><RunnerCells runners={m.runners} /><span className="whitespace-nowrap font-mono text-[11px] text-ink-2">{m.runners.length || m.connection.kind === "offline" ? machineSummary(m) : { read: "No runners", checking: "Checking runners…", failed: "Runners unknown" }[runnerLists]}</span></div></td>
             <td className={`px-3 py-2.5 text-[12px] ${diagnosticWarnings(m).length ? "text-warn" : "text-ink-2"}`}>{diagnosticSummary(m)}</td>
-            <MetricCell value={h?.cpuPercent == null ? "—" : formatPercent(h.cpuPercent)} fraction={h?.cpuPercent == null ? null : h.cpuPercent / 100} stale={h?.stale} />
-            <MetricCell value={memory == null ? "—" : formatPercent(memory * 100)} fraction={memory} stale={h?.stale} />
-            <MetricCell value={disk ? formatBytes(disk.availableBytes, byteUnits("disk")) : "—"} fraction={diskUsedFraction(disk)} stale={h?.stale} />
+            <MetricCell value={use?.cpu.used == null ? "—" : use.cpu.text} fraction={use?.cpu.used ?? null} stale={use?.stale} />
+            <MetricCell value={native?.memory.text ?? (memory == null ? "—" : formatPercent(memory * 100))} fraction={memory} stale={use?.stale} />
+            <MetricCell value={native?.disk.text ?? (disk ? formatBytes(disk.availableBytes, byteUnits("disk")) : "—")} fraction={diskUsedFraction(disk)} stale={use?.stale} />
             <td className="hidden px-3 py-2.5 font-mono text-[12px] text-ink-2 tabular min-[1300px]:table-cell">{h?.uptimeSecs == null ? "—" : formatUptime(h.uptimeSecs)}</td>
           </LinkRow>
         );

@@ -35,6 +35,8 @@ pub fn start(app: AppHandle, engine: Arc<Engine>) -> Poller {
         }
         e.poll_machines().await
     });
+    // Machines that report over Fleet's own stream. The machine check above leaves them out.
+    tauri::async_runtime::spawn(engine.clone().read_native());
     // Its own loop, so a slow machine round never holds up the pools.
     spawn_loop(&app, &engine, &refresh, Duration::from_secs(60), live, |e| async move {
         e.poll_pools().await

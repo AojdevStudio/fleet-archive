@@ -39,8 +39,11 @@ import { gzipSync } from "node:zlib";
  * 2026-12-26, lost pool jobs: two demo jobs and their issue (+1.8 KB) and the pool text on the job board and
  * Queued jobs grew the JS from 532,504 to 534,639. No CSS changed. The JS budget sits at the next round
  * step above that.
+ * 2026-12-29, Fleet's own connection: the usage rows and meters for machines that stream their metrics, and the
+ * text for each of their states, grew the JS from 534,639 to 536,518 and the CSS from 35,694 to 35,732. The JS
+ * budget sits at the next round step above that.
  */
-export const BUDGET = { js: 535_000, css: 36_000 };
+export const BUDGET = { js: 537_000, css: 36_000 };
 
 /** Raw and gzip bytes of the JS and CSS files in `<dist>/assets`. */
 export function measureBundle(dist) {

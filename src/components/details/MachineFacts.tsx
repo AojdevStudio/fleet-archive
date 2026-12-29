@@ -40,6 +40,7 @@ export function MachineFacts({ m, inFleet, tailnetAsOf = null }: { m: MachineVie
       ["SSH", `${h.sshTarget ?? `unset ${h.sshSetting}`}${h.sshTransport === "tailscale" ? " · Tailscale SSH" : ""}`, h.sshTarget ?? undefined],
       ["Root", <span className="mono">{h.root}</span>, h.root],
     );
+    if (m.native) inventory.push(["Metrics", `Fleet connection, as ${m.native.name}`, m.native.name]);
     if (h.serviceAccount) inventory.push(["Account", h.serviceAccount, h.serviceAccount]);
     inventory.push(["Labels", <span className="flex flex-wrap gap-1">{h.labels.map((l) => <Label key={l}>{l}</Label>)}</span>]);
     if (!h.enabled) inventory.push(["SSH checks", "Off (enabled = false)"]);

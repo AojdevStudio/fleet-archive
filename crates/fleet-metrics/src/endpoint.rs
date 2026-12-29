@@ -5,26 +5,26 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
-use clap::Args;
 use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject};
 use tokio_rustls::rustls::{ClientConfig, RootCertStore, ServerConfig, server::WebPkiClientVerifier, version::TLS13};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 /// Shared connection arguments for both ends of the stream.
-#[derive(Args, Debug)]
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "cli", derive(clap::Args))]
 pub struct Endpoint {
     /// Literal loopback or Tailscale IP and port.
-    #[arg(long)]
+    #[cfg_attr(feature = "cli", arg(long))]
     pub addr: SocketAddr,
     /// Server DNS SAN and expected wire identity (no DNS lookup).
-    #[arg(long)]
+    #[cfg_attr(feature = "cli", arg(long))]
     pub host: String,
     /// Local directory containing cert.pem and key.pem.
-    #[arg(long)]
+    #[cfg_attr(feature = "cli", arg(long))]
     pub identity: PathBuf,
     /// PEM file containing the peer's dedicated issuing CA.
-    #[arg(long)]
+    #[cfg_attr(feature = "cli", arg(long))]
     pub trust: PathBuf,
 }
 

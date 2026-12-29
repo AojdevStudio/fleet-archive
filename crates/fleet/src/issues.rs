@@ -349,6 +349,9 @@ fn issues_for_machine(machine: &MachineView) -> Vec<FleetIssue> {
             MachineConnection::Error { detail } if machine.this_mac => {
                 Some(("the local check failed", detail.as_str()))
             }
+            MachineConnection::Error { detail } if machine.native.is_some() => {
+                Some(("metrics unavailable", detail.as_str()))
+            }
             MachineConnection::Error { detail } => Some(("SSH unavailable", detail.as_str())),
             MachineConnection::Offline { .. } => Some(("offline", "Offline on the tailnet")),
             MachineConnection::Connected { .. } | MachineConnection::Pending | MachineConnection::Disabled => None,
@@ -360,6 +363,9 @@ fn issues_for_machine(machine: &MachineView) -> Vec<FleetIssue> {
                 format!("{}: {title}", machine.display_name),
                 detail,
                 match &machine.connection {
+                    MachineConnection::Error { .. } | MachineConnection::Stale { .. } if machine.native.is_some() => {
+                        rules::native()
+                    }
                     MachineConnection::Error { .. } | MachineConnection::Stale { .. } if machine.this_mac => {
                         rules::local()
                     }
@@ -643,6 +649,15 @@ pub(crate) mod rules {
                 advice("Nothing to do.", "none")
             }
         }
+    }
+
+    /// A stream that isn't working. SSH isn't tried, so SSH advice never applies.
+    pub(super) fn native() -> Advice {
+        advice(
+            "Check that the machine is awake and its metrics reporter is running. The app keeps trying, and doesn't \
+             use SSH instead.",
+            "native",
+        )
     }
 
     /// A failed local read of this Mac. No SSH is involved, so SSH advice never applies.

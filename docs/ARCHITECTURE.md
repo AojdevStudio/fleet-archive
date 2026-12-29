@@ -39,6 +39,11 @@ diagnostic section becomes unknown without discarding otherwise valid health and
 Diagnostics inherit the health observation's timestamp and freshness. Fleet warnings use only
 fresh, connected observations.
 
+Hosts named in `nativeMetrics` skip that SSH session. `engine_native.rs` holds one `fleet-metrics` stream
+open to each and records samples in `Observations::native`, apart from SSH reports. Automatic checks
+pass those hosts to `resolve_ssh_hosts` and `collect_snapshot_except` as hosts to leave alone, so
+no failure of the stream can lead to an SSH read.
+
 The inventory chooses `ssh` or `tailscale ssh`. OpenSSH uses batch mode, trusted host keys, no
 agent forwarding and no port forwarding. Scripts travel on stdin, never as long command-line
 arguments; Windows scripts are a base64 line read with `[Console]::In.ReadLine()`, so nothing

@@ -99,6 +99,35 @@ Health and inventory runner paths are read over SSH every minute, with at most f
 a time. A failed or overdue check keeps the last successful values, marked stale; a metric that
 can't be collected shows as unknown. Busy/idle and job details come from GitHub.
 
+**Fleet's own connection.** A machine that runs the [metrics reporter](crates/fleet-metrics/README.md)
+can send CPU, available memory and free disk over a mutually authenticated WebSocket instead. Name
+it in the app's `config.json` while the app is closed, keyed by its inventory host `id`:
+
+```json
+"nativeMetrics": {
+  "identity": "/path/to/reader",
+  "machines": {
+    "build-linux-01": { "addr": "100.64.0.7:9443", "name": "build-linux-01.test", "trust": "/path/to/build-linux-01/ca.pem" }
+  }
+}
+```
+
+The timers, the launch check and **Check now** then leave that machine out of every SSH health and
+inventory read. When the connection fails, the last reading shows with its age, and SSH isn't used
+instead. The connection carries no health, drift, uptime, runner service or disk capacity, so those
+show as not checked, and low-disk alerts don't run for that machine.
+
+These still reach it over SSH:
+
+- What you start: **Run checks**, logs, and change reviews with the read that follows a change.
+- The **Projects** page, which reads every approved machine when it opens (at most every five
+  minutes) and on **Check**.
+- The runner-up pool read each minute, when the machine is the pools' coordinator or tart host.
+- Another machine's SSH, when it goes through this one as a jump host.
+
+A misspelled `nativeMetrics` or field stops the settings from loading. A host `id` that isn't in
+the inventory is only logged. Remove a machine's entry to go back to SSH.
+
 **Machine diagnostics** on each machine pane covers Tailscale, SSH and startup, power settings,
 SSH identity, disk capacity and runner services. It runs with the minute-by-minute check,
 including on machines without runners, and current warnings appear in the runner overview. macOS

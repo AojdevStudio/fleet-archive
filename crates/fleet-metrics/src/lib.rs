@@ -1,5 +1,6 @@
 //! Wire contract and connection settings for Fleet's read-only metrics stream.
 
+pub mod client;
 pub mod endpoint;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

@@ -6,10 +6,23 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+default = ["cli"]
+# The two binaries. The dashboard links only the client, without the worker's readers or clap.
+cli = ["dep:clap", "dep:fleet-sched", "tokio/rt"]
+
+[[bin]]
+name = "metricsd"
+required-features = ["cli"]
+
+[[bin]]
+name = "probe"
+required-features = ["cli"]
+
 [dependencies]
 anyhow = "1"
-clap = { version = "4", features = ["derive"] }
-fleet-sched = { path = "../fleet-sched" }
+clap = { version = "4", features = ["derive"], optional = true }
+fleet-sched = { path = "../fleet-sched", optional = true }
 futures-util = { version = "0.3", features = ["sink"] }
 if-addrs = "0.16"
 serde.workspace = true
@@ -19,7 +32,10 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring"]
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [dev-dependencies]
+# The dashboard's engine and its fakes, read against the real reporter.
+fleet = { path = "../fleet", features = ["test-support"] }
 proptest = "1.12"
+reqwest.workspace = true
 tempfile.workspace = true
 
 [lints]

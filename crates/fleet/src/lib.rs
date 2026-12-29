@@ -5,6 +5,7 @@
 //! - `derive`: pure `(config, observations, plan inputs, now, source) -> FleetView`
 //! - `issues`: the attention findings attached to each view
 //! - `monitoring`: local machine history, alerts and notification requests
+//! - `native`: machines that report CPU, memory and disk over Fleet's own WSS stream, never SSH
 //! - `desired`, `fleet_plan`: the inventory, its checks and reviewed changes
 //! - `runner_up`: runner-up central pools, read over SSH
 //! - `unlisted`: pool jobs GitHub holds that the runner-up coordinator doesn't list
@@ -38,6 +39,7 @@ pub mod machine;
 pub mod machine_diagnostics;
 pub mod model;
 pub mod monitoring;
+pub mod native;
 pub mod projects;
 pub mod read_checks;
 pub mod recording;
