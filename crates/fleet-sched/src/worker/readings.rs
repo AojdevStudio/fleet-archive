@@ -28,6 +28,53 @@ pub const TAG: &str = "FLEET_ATTEMPT";
 
 const MIB: u64 = 1024 * 1024;
 
+/// A machine-wide sample without job, process or scheduler data.
+#[derive(Debug)]
+pub struct MachineMetrics {
+    /// Percentage of all logical CPU capacity used since the previous read.
+    pub cpu_pct: f32,
+    /// Memory available to applications.
+    pub available_bytes: u64,
+    /// Space available to this user on the selected volume.
+    pub disk_free_bytes: u64,
+}
+
+/// The worker's counters with only the read-only machine sampling operation exposed.
+#[derive(Debug)]
+pub struct MetricsReader(Readings);
+
+impl MetricsReader {
+    /// Starts CPU counters without creating job or marker directories.
+    pub fn new(volume: &Path) -> std::io::Result<Self> {
+        // These paths are only used by process scans, which this reader never runs.
+        let root = Path::new("/");
+        let path = volume.to_str().ok_or(std::io::ErrorKind::InvalidInput)?;
+        Ok(Self(Readings::new(BTreeSet::from([Volume(path.into())]), root, root)?))
+    }
+
+    /// Returns no sample when any required counter is unavailable.
+    pub fn read(&mut self) -> Option<MachineMetrics> {
+        self.0.refresh();
+        let cpu_pct = self.0.system.global_cpu_usage();
+        let total = self.0.system.total_memory();
+        let available_bytes = available_memory(&self.0.system)?;
+        if self.0.system.cpus().is_empty() || !(0.0..=100.0).contains(&cpu_pct) || total == 0 || available_bytes > total
+        {
+            return None;
+        }
+        Some(MachineMetrics {
+            cpu_pct,
+            available_bytes,
+            disk_free_bytes: disk_free_bytes(self.0.volumes.first()?)?,
+        })
+    }
+}
+
+fn disk_free_bytes(volume: &Volume) -> Option<u64> {
+    let stat = rustix::fs::statvfs(volume.0.as_str()).ok()?;
+    Some(stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
 /// What a reading of the machine found, before the worker adds the attempts it tracks.
 #[derive(Debug, Clone)]
 pub struct Reading {
@@ -93,10 +140,14 @@ impl Readings {
         })
     }
 
-    /// Reads load, CPU, memory, swap, pressure and free disk.
-    pub fn read(&mut self) -> Reading {
+    fn refresh(&mut self) {
         self.system.refresh_cpu_usage();
         self.system.refresh_memory();
+    }
+
+    /// Reads load, CPU, memory, swap, pressure and free disk.
+    pub fn read(&mut self) -> Reading {
+        self.refresh();
         let cores = self.system.cpus().len().max(1);
         #[expect(clippy::cast_precision_loss, reason = "a core count is far below 2^52")]
         let core_count = cores as f64;
@@ -107,16 +158,13 @@ impl Readings {
             load_per_core: LoadPerCore(u32::try_from(thousandths(load)).unwrap_or(u32::MAX)),
             busy: MilliCores(thousandths(busy)),
             memory_total: Mib(memory_total / MIB),
-            memory_available: Mib(available_memory(&self.system) / MIB),
+            memory_available: Mib(available_memory(&self.system).unwrap_or(0) / MIB),
             swap_used: Mib(self.system.used_swap() / MIB),
             pressure: pressure(),
             disk_free: self
                 .volumes
                 .iter()
-                .filter_map(|volume| {
-                    let stat = rustix::fs::statvfs(volume.0.as_str()).ok()?;
-                    Some((volume.clone(), Mib(stat.f_bavail.saturating_mul(stat.f_frsize) / MIB)))
-                })
+                .filter_map(|volume| Some((volume.clone(), Mib(disk_free_bytes(volume)? / MIB))))
                 .collect(),
         }
     }
@@ -259,15 +307,15 @@ fn thousandths(value: f64) -> u64 {
 /// Memory available now, in bytes. On macOS this is the kernel's available percentage times the
 /// installed memory, the same reading `crates/fleet/scripts/machine-health.sh` uses.
 #[cfg(target_os = "macos")]
-fn available_memory(_system: &System) -> u64 {
-    let level = sysctl_number(c"kern.memorystatus_level").unwrap_or(0).min(100);
-    let total = sysctl_number(c"hw.memsize").unwrap_or(0);
-    total / 100 * level
+fn available_memory(_system: &System) -> Option<u64> {
+    let level = sysctl_number(c"kern.memorystatus_level")?.min(100);
+    let total = sysctl_number(c"hw.memsize")?;
+    Some(total / 100 * level)
 }
 
 #[cfg(not(target_os = "macos"))]
-fn available_memory(system: &System) -> u64 {
-    system.available_memory()
+fn available_memory(system: &System) -> Option<u64> {
+    Some(system.available_memory())
 }
 
 /// The kernel's memory pressure level. On macOS it is `kern.memorystatus_vm_pressure_level`

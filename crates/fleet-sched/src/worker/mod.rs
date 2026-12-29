@@ -22,7 +22,7 @@ use crate::api::{Orders, WorkerSettings};
 use crate::core::{AttemptId, MachineId, Observation, Usage};
 use crate::http::Api;
 
-pub use readings::TAG;
+pub use readings::{MachineMetrics, MetricsReader, TAG};
 use readings::{Readings, Tagged};
 
 /// What `fleet worker` needs to start.
