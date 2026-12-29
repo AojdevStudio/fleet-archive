@@ -1191,7 +1191,7 @@ fn a_reporters_address_names_an_unmatched_hosts_node_only() {
     }
 }
 
-/// Two onboarded hosts, in either inventory order: an address both report from names neither, and
+/// Two onboarded hosts, in either inventory order: a node both report from names neither, and
 /// an explicit `tailnet` value that matches nothing stays unmatched.
 #[test]
 fn a_reporters_address_never_overrides_a_pin_or_depends_on_inventory_order() {
@@ -1215,12 +1215,12 @@ fn a_reporters_address_never_overrides_a_pin_or_depends_on_inventory_order() {
             inventory.hosts.reverse();
         }
         f.obs.tailscale.last_good_mut().unwrap().value.peers = vec![TailnetPeer {
-            ips: vec!["100.64.0.7".into()],
+            ips: vec!["100.64.0.7".into(), "fd7a:115c:a1e0::7".into()],
             ..peer("nOther", "other", "linux", true)
         }];
         let machines = ["first", "second"].into_iter().zip(addresses).map(|(id, ip)| {
             let endpoint = crate::native::NativeEndpoint {
-                addr: format!("{ip}:9443"),
+                addr: std::net::SocketAddr::new(ip.parse().unwrap(), 9443).to_string(),
                 name: format!("{id}.test"),
                 trust: "ca.pem".into(),
             };
@@ -1235,8 +1235,10 @@ fn a_reporters_address_never_overrides_a_pin_or_depends_on_inventory_order() {
         ids
     };
     for reversed in [false, true] {
-        let both = ids(None, ["100.64.0.7", "100.64.0.7"], reversed);
-        assert_eq!(both, ["inv:first", "inv:second"]);
+        for second in ["100.64.0.7", "fd7a:115c:a1e0::7"] {
+            let both = ids(None, ["100.64.0.7", second], reversed);
+            assert_eq!(both, ["inv:first", "inv:second"]);
+        }
         let pinned = ids(Some("nPinned"), ["100.64.0.7", "100.64.0.9"], reversed);
         assert_eq!(pinned, ["inv:first", "inv:second"]);
         let free = ids(None, ["100.64.0.7", "100.64.0.9"], reversed);

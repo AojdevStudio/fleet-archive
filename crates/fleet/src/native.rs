@@ -51,14 +51,10 @@ pub struct NativeEndpoint {
 /// Refuses onboarding settings under any key but `nativeMetrics`. The settings ignore keys they don't
 /// know, and ignoring this one would leave every machine it names on SSH. What the value holds
 /// decides, not how close the key's spelling is.
-pub(crate) fn check_key(settings: &str) -> Result<(), String> {
-    // The settings' own parse reports text that isn't a JSON object.
-    let keys: BTreeMap<String, serde_json::Value> = serde_json::from_str(settings).unwrap_or_default();
+pub(crate) fn check_key(settings: &serde_json::Value) -> Result<(), String> {
     let onboards = |value: &serde_json::Value| value.get("identity").or(value.get("machines")).is_some();
-    match keys
-        .iter()
-        .find(|(key, value)| *key != "nativeMetrics" && onboards(value))
-    {
+    let mut keys = settings.as_object().into_iter().flatten();
+    match keys.find(|(key, value)| *key != "nativeMetrics" && onboards(value)) {
         Some((key, _)) => Err(format!("\"{key}\" isn't a setting. Write nativeMetrics.")),
         None => Ok(()),
     }

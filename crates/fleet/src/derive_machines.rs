@@ -267,33 +267,35 @@ fn slots<'a>(nodes: &NodeMatch<'a>, inventory: &'a Inventory, plan: &FleetPlanIn
 /// Matches an onboarded host that nothing else identified to the tailnet node at its reporter's
 /// pinned address. It names the node only, and says nothing about where SSH would go. A host with
 /// an inventory `tailnet` value keeps that value's answer, a node another host has stays with it, and
-/// an address two hosts report from names neither, so inventory order never decides.
+/// a node two hosts report from names neither, so inventory order never decides.
 fn match_reporters<'a>(slots: &mut [Slot<'a>], nodes: &NodeMatch<'a>, native: &crate::native::NativeMetrics) {
-    let mut taken: HashSet<&str> = slots
-        .iter()
-        .filter_map(|s| s.named)
-        .map(|p| p.node_id.as_str())
-        .collect();
-    let mut claims: HashMap<String, usize> = HashMap::new();
-    for ip in slots.iter().filter_map(|s| native.machines.get(&s.host.id)?.ip()) {
-        *claims.entry(ip).or_default() += 1;
+    let reporter = |slot: &Slot<'_>| native.machines.get(&slot.host.id)?.ip();
+    let peer_at = |ip: &String| nodes.peers.iter().find(|p| p.ips.contains(ip));
+    // Counted per node, since one node has several addresses.
+    let mut claims: HashMap<&str, usize> = HashMap::new();
+    for slot in slots.iter() {
+        let reported = reporter(slot).as_ref().and_then(peer_at);
+        let named: HashSet<&str> = [slot.named, reported]
+            .into_iter()
+            .flatten()
+            .map(|p| p.node_id.as_str())
+            .collect();
+        for node in named {
+            *claims.entry(node).or_default() += 1;
+        }
     }
     for slot in slots {
         let unmatched =
             slot.named.is_none() && slot.host.tailnet.is_none() && !slot.self_node && slot.identity_error.is_none();
-        let Some(ip) = native
-            .machines
-            .get(&slot.host.id)
-            .and_then(crate::native::NativeEndpoint::ip)
-            .filter(|ip| unmatched && claims.get(ip) == Some(&1))
-        else {
+        let Some(ip) = reporter(slot).filter(|_| unmatched) else {
             continue;
         };
-        let peer = nodes.peers.iter().find(|p| p.ips.contains(&ip));
-        if let Some(peer) = peer.filter(|p| taken.insert(&p.node_id)) {
-            slot.id = tailnet_machine_key(&peer.node_id);
-            slot.peer = Some(peer);
-            slot.named = Some(peer);
+        if let Some(peer) = peer_at(&ip) {
+            if claims.get(peer.node_id.as_str()) == Some(&1) {
+                slot.id = tailnet_machine_key(&peer.node_id);
+                slot.peer = Some(peer);
+                slot.named = Some(peer);
+            }
         } else if nodes.self_names.contains(&ip) {
             slot.self_node = true;
         }
