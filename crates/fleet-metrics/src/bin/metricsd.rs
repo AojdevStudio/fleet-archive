@@ -119,3 +119,71 @@ async fn stream(socket: TcpStream, tls: TlsAcceptor, mut samples: watch::Receive
         timeout(DEADLINE, ws.send(Message::text(text))).await??;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use tokio::time::{Instant, interval};
+    use tokio_tungstenite::client_async_with_config;
+
+    use super::*;
+
+    /// The real `stream` over loopback TLS, fed by a channel that never produces a sample.
+    #[tokio::test]
+    async fn control_traffic_does_not_extend_the_sample_deadline() -> Result<()> {
+        timeout(Duration::from_secs(15), async {
+            let tmp = tempfile::tempdir()?;
+            for (role, name) in [("server", "node"), ("client", "reader")] {
+                let made = std::process::Command::new("sh")
+                    .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("test-identity.sh"))
+                    .args([role, &format!("{name}.test")])
+                    .arg(tmp.path().join(name))
+                    .output()?;
+                anyhow::ensure!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+            }
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let addr = listener.local_addr()?;
+            let endpoint = |identity: &str, trust: &str| Endpoint {
+                addr,
+                host: "node.test".into(),
+                identity: tmp.path().join(identity),
+                trust: tmp.path().join(trust).join("ca.pem"),
+            };
+            let tls = endpoint("node", "reader").acceptor()?;
+            let (_updates, latest) = watch::channel(None);
+            let server = tokio::spawn(async move { stream(listener.accept().await?.0, tls, latest).await });
+
+            let reader = endpoint("reader", "node");
+            let secure = reader
+                .connector()?
+                .connect(reader.name()?, TcpStream::connect(addr).await?)
+                .await?;
+            let uri = format!("wss://{addr}{PATH}");
+            let (mut ws, _) = client_async_with_config(uri, secure, Some(limits())).await?;
+            let connected = Instant::now();
+            let mut pings = interval(Duration::from_millis(100));
+            let mut pongs = 0;
+            loop {
+                tokio::select! {
+                    _ = pings.tick() => if ws.send(Message::Ping("busy".into())).await.is_err() { break },
+                    reply = ws.next() => match reply {
+                        Some(Ok(Message::Pong(_))) => pongs += 1,
+                        _ => break,
+                    },
+                }
+            }
+
+            let open_for = connected.elapsed();
+            assert!(pongs >= 10, "only {pongs} pongs in {open_for:?}");
+            assert!(
+                open_for > DEADLINE - Duration::from_millis(500) && open_for < DEADLINE + Duration::from_secs(1),
+                "{open_for:?}"
+            );
+            let ended = server.await?.err().context("server ended without an error")?;
+            assert!(ended.is::<tokio::time::error::Elapsed>(), "{ended:?}");
+            Ok(())
+        })
+        .await?
+    }
+}

@@ -6,14 +6,18 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use fleet_metrics::Sample;
 use fleet_metrics::endpoint::{Endpoint, limits};
+use fleet_metrics::{PATH, Sample};
+use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
 use tokio::time::timeout;
-use tokio_tungstenite::client_async_with_config;
-use tokio_tungstenite::tungstenite::Error;
+use tokio_rustls::client::TlsStream;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::{Error, Message};
+use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 
 async fn start(dir: &Path, addr: SocketAddr) -> Result<(Child, SocketAddr)> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_metricsd"))
@@ -57,9 +61,7 @@ async fn mutually_authenticated_stream_recovers_after_restart() -> Result<()> {
     timeout(Duration::from_secs(20), exercise()).await?
 }
 
-async fn exercise() -> Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let dir = tmp.path();
+async fn identities(dir: &Path) -> Result<()> {
     for (role, name) in [("server", "node"), ("client", "reader"), ("client", "other")] {
         let result = Command::new("sh")
             .arg("test-identity.sh")
@@ -69,6 +71,109 @@ async fn exercise() -> Result<()> {
             .await?;
         ensure!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     }
+    Ok(())
+}
+
+async fn secure(dir: &Path, addr: SocketAddr) -> Result<TlsStream<TcpStream>> {
+    let client = Endpoint {
+        addr,
+        host: "node.test".into(),
+        identity: dir.join("reader"),
+        trust: dir.join("node/ca.pem"),
+    };
+    Ok(client
+        .connector()?
+        .connect(client.name()?, TcpStream::connect(addr).await?)
+        .await?)
+}
+
+type Reader = WebSocketStream<TlsStream<TcpStream>>;
+
+/// Connect and wait for the first sample, so the server is known to be streaming.
+async fn subscribe(dir: &Path, addr: SocketAddr) -> Result<Reader> {
+    let uri = format!("wss://{addr}{PATH}");
+    let (mut ws, _) = client_async_with_config(uri, secure(dir, addr).await?, Some(limits())).await?;
+    next_sample(&mut ws).await?;
+    Ok(ws)
+}
+
+async fn next_sample(ws: &mut Reader) -> Result<Sample> {
+    let message = ws.next().await.context("disconnected")??;
+    let Message::Text(text) = message else {
+        anyhow::bail!("expected a sample, got {message:?}")
+    };
+    Ok(serde_json::from_str(&text)?)
+}
+
+/// Skip samples already on their way and return the first control reply.
+async fn next_control(ws: &mut Reader) -> Result<Message> {
+    loop {
+        let message = ws.next().await.context("disconnected")??;
+        if !message.is_text() {
+            return Ok(message);
+        }
+    }
+}
+
+#[tokio::test]
+async fn control_frames_are_answered_and_telemetry_continues() -> Result<()> {
+    timeout(Duration::from_secs(20), async {
+        let tmp = tempfile::tempdir()?;
+        identities(tmp.path()).await?;
+        let (_server, addr) = start(tmp.path(), "127.0.0.1:0".parse()?).await?;
+        let mut ws = subscribe(tmp.path(), addr).await?;
+
+        // RFC 6455 allows control payloads from 0 to 125 bytes.
+        for payload in [vec![], b"keepalive".to_vec(), vec![0xa5; 125]] {
+            ws.send(Message::Ping(payload.clone().into())).await?;
+            assert_eq!(next_control(&mut ws).await?, Message::Pong(payload.into()));
+            next_sample(&mut ws).await?;
+        }
+
+        // An unsolicited Pong needs no reply.
+        ws.send(Message::Pong("unsolicited".into())).await?;
+        let first = next_sample(&mut ws).await?;
+        assert!(next_sample(&mut ws).await?.seq > first.seq);
+
+        let close = CloseFrame {
+            code: CloseCode::Normal,
+            reason: "done".into(),
+        };
+        ws.send(Message::Close(Some(close.clone()))).await?;
+        assert_eq!(next_control(&mut ws).await?, Message::Close(Some(close)));
+        let end = ws.next().await;
+        assert!(end.is_none(), "expected a clean shutdown, got {end:?}");
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn application_data_ends_the_connection() -> Result<()> {
+    timeout(Duration::from_secs(20), async {
+        let tmp = tempfile::tempdir()?;
+        identities(tmp.path()).await?;
+        let (_server, addr) = start(tmp.path(), "127.0.0.1:0".parse()?).await?;
+        for input in [Message::text("read"), Message::binary(vec![1]), Message::text("")] {
+            let mut ws = subscribe(tmp.path(), addr).await?;
+            ws.send(input.clone()).await?;
+            // One sample may already be in flight. An open feed would keep sending them.
+            let mut late = 0;
+            while let Some(Ok(message)) = ws.next().await {
+                assert!(message.is_text(), "{input:?} was answered with {message:?}");
+                late += 1;
+                assert!(late <= 1, "still streaming after {input:?}");
+            }
+        }
+        Ok(())
+    })
+    .await?
+}
+
+async fn exercise() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    identities(dir).await?;
     let (mut server, addr) = start(dir, "127.0.0.1:0".parse()?).await?;
     for (host, identity) in [("wrong.test", "reader"), ("node.test", "other")] {
         let result = probe(dir, addr, host, identity).args(["--count", "1"]).output().await?;
@@ -76,17 +181,8 @@ async fn exercise() -> Result<()> {
         assert!(String::from_utf8_lossy(&result.stderr).contains("unavailable"));
     }
 
-    let client = Endpoint {
-        addr,
-        host: "node.test".into(),
-        identity: dir.join("reader"),
-        trust: dir.join("node/ca.pem"),
-    };
-    let secure = client
-        .connector()?
-        .connect(client.name()?, TcpStream::connect(addr).await?)
-        .await?;
-    let upgrade = client_async_with_config(format!("wss://{addr}/v2/metrics"), secure, Some(limits())).await;
+    let uri = format!("wss://{addr}/v2/metrics");
+    let upgrade = client_async_with_config(uri, secure(dir, addr).await?, Some(limits())).await;
     assert!(matches!(upgrade, Err(Error::Http(response)) if response.status() == 404));
 
     let mut reader = probe(dir, addr, "node.test", "reader")
