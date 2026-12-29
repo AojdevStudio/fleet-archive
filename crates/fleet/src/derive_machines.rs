@@ -126,7 +126,10 @@ pub(super) fn assemble(
         self_names: &self_names,
         reported: &reported,
     };
-    let slots = slots(&nodes, inventory, plan);
+    let mut slots = slots(&nodes, inventory, plan);
+    if let Some(native) = &config.native_metrics {
+        match_reporters(&mut slots, &nodes, native);
+    }
     let rows: Vec<_> = slots.iter().map(|s| (s.host, s.named)).collect();
     // Machine rows keep the last good peer data, but a failed poll lists no device as current.
     // Without MagicDNS an entry has no target that both transports can reach, so none is offered.
@@ -259,6 +262,36 @@ fn slots<'a>(nodes: &NodeMatch<'a>, inventory: &'a Inventory, plan: &FleetPlanIn
         }
     }
     slots
+}
+
+/// Matches an onboarded host that nothing else identified to the tailnet node at its reporter's
+/// pinned address. It names the node only, and says nothing about where SSH would go. A node
+/// another host already has stays with that host.
+fn match_reporters<'a>(slots: &mut [Slot<'a>], nodes: &NodeMatch<'a>, native: &crate::native::NativeMetrics) {
+    let mut taken: HashSet<&str> = slots
+        .iter()
+        .filter_map(|s| s.named)
+        .map(|p| p.node_id.as_str())
+        .collect();
+    for slot in slots {
+        let unmatched = slot.named.is_none() && !slot.self_node && slot.identity_error.is_none();
+        let Some(ip) = native
+            .machines
+            .get(&slot.host.id)
+            .and_then(crate::native::NativeEndpoint::ip)
+            .filter(|_| unmatched)
+        else {
+            continue;
+        };
+        let peer = nodes.peers.iter().find(|p| p.ips.contains(&ip));
+        if let Some(peer) = peer.filter(|p| taken.insert(&p.node_id)) {
+            slot.id = tailnet_machine_key(&peer.node_id);
+            slot.peer = Some(peer);
+            slot.named = Some(peer);
+        } else if nodes.self_names.contains(&ip) {
+            slot.self_node = true;
+        }
+    }
 }
 
 fn machine_view(slot: &Slot<'_>, ctx: &DeriveCtx<'_>, matched: &mut HashSet<String>) -> MachineView {

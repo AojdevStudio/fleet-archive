@@ -1134,6 +1134,63 @@ mod tailnet;
 #[path = "derive_coverage_tests.rs"]
 mod coverage;
 
+/// The reporter's pinned address names an onboarded host's node when nothing else does. It never
+/// takes a node another host has, and never says where SSH would go.
+#[test]
+fn a_reporters_address_names_an_unmatched_hosts_node_only() {
+    let mut f = Fixture::new();
+    with_inventory(&mut f);
+    let (host, other) = {
+        let Some(Ok(inventory)) = &mut f.plan.inventory else {
+            panic!("the fixture has an inventory")
+        };
+        let mut second = inventory.hosts[0].clone();
+        second.id = "second".into();
+        second.runners.clear();
+        inventory.hosts.push(second);
+        for (host, target) in inventory.hosts.iter_mut().zip(["lan-alias", "taken"]) {
+            host.ssh_target = Some(target.into());
+            host.tailnet = None;
+        }
+        (inventory.hosts[0].id.clone(), inventory.hosts[1].id.clone())
+    };
+    let node = |id: &str, name: &str, ip: &str| TailnetPeer {
+        ips: vec![ip.into()],
+        ..peer(id, name, "linux", true)
+    };
+    let peers = vec![
+        node("nFree", "free", "100.64.0.7"),
+        node("nTaken", "taken", "100.64.0.8"),
+    ];
+    f.obs.tailscale.last_good_mut().unwrap().value.peers = peers;
+    for (ip, expected) in [
+        ("100.64.0.7", "ts:nFree".to_string()),
+        ("100.64.0.8", format!("inv:{host}")),
+    ] {
+        let endpoint = crate::native::NativeEndpoint {
+            addr: format!("{ip}:9443"),
+            name: "node.test".into(),
+            trust: "ca.pem".into(),
+        };
+        f.config.native_metrics = Some(crate::native::NativeMetrics {
+            identity: "reader".into(),
+            machines: [(host.clone(), endpoint)].into(),
+        });
+        let view = f.view();
+        let machine = |id: &str| {
+            let mut machines = view.machines.iter();
+            machines
+                .find(|m| m.desired.as_ref().is_some_and(|d| d.host.id == id))
+                .unwrap()
+        };
+        assert_eq!(machine(&host).id, expected);
+        assert_eq!(machine(&other).id, "ts:nTaken");
+        if let MachineTailnetStatus::Peer { ssh_over_tailnet, .. } = machine(&host).tailnet_status {
+            assert!(!ssh_over_tailnet);
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(300))]
 

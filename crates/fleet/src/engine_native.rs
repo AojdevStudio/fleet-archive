@@ -1,7 +1,6 @@
 //! Holds one WSS stream open to each onboarded machine: see [`crate::native`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +10,6 @@ use fleet_metrics::endpoint::Endpoint;
 use tokio::task::JoinHandle;
 
 use super::Engine;
-use crate::fleet_plan::FleetPlanInputs;
 use crate::model::{Timed, inventory_machine_key};
 use crate::native::NativeReading;
 use crate::sync::RwLockExt;
@@ -53,7 +51,9 @@ impl Engine {
         loop {
             tick.tick().await;
             if self.config().demo_mode {
-                readers.clear();
+                for (id, reader) in std::mem::take(&mut readers) {
+                    self.stop(&id, reader).await;
+                }
                 continue;
             }
             // A failed inventory read says nothing about its hosts, so the streams stay as they are.
@@ -66,7 +66,16 @@ impl Engine {
                 .filter(|h| h.enabled)
                 .map(|h| h.id.as_str())
                 .collect();
-            readers.retain(|id, _| enabled.contains(id.as_str()));
+            let gone: Vec<String> = readers
+                .keys()
+                .filter(|id| !enabled.contains(id.as_str()))
+                .cloned()
+                .collect();
+            for id in gone {
+                if let Some(reader) = readers.remove(&id) {
+                    self.stop(&id, reader).await;
+                }
+            }
             for (id, machine) in &native.machines {
                 if !inventory.hosts.iter().any(|h| h.id == *id) {
                     if unknown.insert(id.clone()) {
@@ -82,6 +91,14 @@ impl Engine {
                 readers.insert(id.clone(), Reader(tokio::spawn(read)));
             }
         }
+    }
+
+    /// Ends a stream and marks its last reading old, so only a new sample can make it current again.
+    async fn stop(&self, id: &str, mut reader: Reader) {
+        reader.0.abort();
+        // Once the task has ended it can't record a late sample over this.
+        let _ = (&mut reader.0).await;
+        self.record_native(id, Err("The app stopped reading this machine for a while.".into()));
     }
 
     async fn read_endpoint(self: Arc<Self>, id: String, endpoint: Result<Endpoint, String>) {
@@ -124,35 +141,6 @@ impl Engine {
         };
         if changed {
             self.view_changed();
-        }
-    }
-
-    /// Names an onboarded host's node by its pinned address, since nothing resolves its SSH alias
-    /// for it. An SSH resolution made for something else, such as the pools, wins.
-    pub(super) fn add_native_routes(&self, plan: &mut FleetPlanInputs) {
-        let Some(native) = self.config().native_metrics else {
-            return;
-        };
-        let Some(Ok(inventory)) = &plan.inventory else {
-            return;
-        };
-        for host in &inventory.hosts {
-            let Some(addr) = native
-                .machines
-                .get(&host.id)
-                .and_then(|m| m.addr.parse::<SocketAddr>().ok())
-            else {
-                continue;
-            };
-            if addr.ip().is_loopback() {
-                if crate::this_mac::written_loopback(host) {
-                    plan.this_mac_hosts.insert(host.id.clone());
-                }
-            } else if let Some(target) = &host.ssh_target {
-                plan.ssh_hosts
-                    .entry(target.clone())
-                    .or_insert_with(|| addr.ip().to_string());
-            }
         }
     }
 }

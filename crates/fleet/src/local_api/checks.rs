@@ -257,6 +257,19 @@ async fn run(engine: Arc<Engine>, request: CheckRequest, host: Option<String>) -
             }
         }
         CheckKind::Inventory => {
+            // A machine on Fleet's own connection isn't read over SSH, so nothing compared it.
+            skipped.extend(
+                view.machines
+                    .iter()
+                    .filter(|m| selected.is_none_or(|s| s.id == m.id))
+                    .filter(|m| m.native.is_some())
+                    .filter(|m| {
+                        m.desired
+                            .as_ref()
+                            .is_some_and(|d| d.host.enabled && d.checked_at.is_none())
+                    })
+                    .map(|m| m.id.clone()),
+            );
             errors.extend(view.plan.github_error.iter().cloned());
             errors.extend(
                 view.machines

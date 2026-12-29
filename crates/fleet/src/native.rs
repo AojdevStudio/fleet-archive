@@ -48,6 +48,24 @@ pub struct NativeEndpoint {
     pub trust: String,
 }
 
+/// Refuses a misspelled `nativeMetrics`. The settings ignore keys they don't know, and ignoring this
+/// one would leave every machine it names on SSH.
+pub(crate) fn check_spelling(settings: &str) -> Result<(), String> {
+    let keys: BTreeMap<String, serde::de::IgnoredAny> = match serde_json::from_str(settings) {
+        Ok(keys) => keys,
+        // The settings' own parse reports what is wrong.
+        Err(_) => return Ok(()),
+    };
+    let like = |key: &str| {
+        let key = key.to_lowercase();
+        key.contains("native") || key.contains("metric")
+    };
+    match keys.keys().find(|key| *key != "nativeMetrics" && like(key)) {
+        Some(key) => Err(format!("\"{key}\" isn't a setting. Write nativeMetrics.")),
+        None => Ok(()),
+    }
+}
+
 impl NativeMetrics {
     pub(crate) fn endpoint(&self, machine: &NativeEndpoint) -> Result<Endpoint, String> {
         let endpoint = Endpoint {
@@ -63,6 +81,16 @@ impl NativeMetrics {
             .name()
             .map_err(|e| format!("Its nativeMetrics entry can't be used: {e}."))?;
         Ok(endpoint)
+    }
+}
+
+impl NativeEndpoint {
+    /// The pinned address without its port, as a tailnet read writes it.
+    pub(crate) fn ip(&self) -> Option<String> {
+        self.addr
+            .parse::<std::net::SocketAddr>()
+            .ok()
+            .map(|a| a.ip().to_string())
     }
 }
 

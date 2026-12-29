@@ -206,7 +206,7 @@ impl Engine {
             .and_then(|loaded| loaded.as_ref().ok())
             .map(|inventory| crate::this_mac::hosts(inventory, &store.ssh.transports, store.ssh.account))
             .unwrap_or_default();
-        let mut plan = FleetPlanInputs {
+        FleetPlanInputs {
             inventory_path: path.display().to_string(),
             inventory,
             snapshot: store.snapshot.as_ref().map(|s| s.value.clone()),
@@ -223,9 +223,6 @@ impl Engine {
             refreshing: store.refreshing,
             doctor_running: store.doctor_running,
             operation: store.operation.clone(),
-        };
-        drop(store);
-        self.add_native_routes(&mut plan);
-        plan
+        }
     }
 }

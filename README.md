@@ -112,12 +112,21 @@ it in the app's `config.json` while the app is closed, keyed by its inventory ho
 }
 ```
 
-The app then never reads that machine over SSH by itself: not at launch, not every minute and not
-on **Check now**. When the connection fails, the last reading shows with its age, and SSH isn't
-used instead. The connection carries no health, drift, uptime, runner service or disk capacity, so
-those show as not checked, and low-disk alerts don't run for that machine. Two things still use SSH: what
-you start for one machine (**Run checks**, logs and change reviews), and the runner-up pool read
-when that machine is the pools' coordinator or tart host. Remove the entry to go back to SSH.
+The timers, the launch check and **Check now** then leave that machine out of every SSH health and
+inventory read. When the connection fails, the last reading shows with its age, and SSH isn't used
+instead. The connection carries no health, drift, uptime, runner service or disk capacity, so those
+show as not checked, and low-disk alerts don't run for that machine.
+
+These still reach it over SSH:
+
+- What you start: **Run checks**, logs, and change reviews with the read that follows a change.
+- The **Projects** page, which reads every approved machine when it opens (at most every five
+  minutes) and on **Check**.
+- The runner-up pool read each minute, when the machine is the pools' coordinator or tart host.
+- Another machine's SSH, when it goes through this one as a jump host.
+
+A misspelled `nativeMetrics` or field stops the settings from loading. A host `id` that isn't in
+the inventory is only logged. Remove a machine's entry to go back to SSH.
 
 **Machine diagnostics** on each machine pane covers Tailscale, SSH and startup, power settings,
 SSH identity, disk capacity and runner services. It runs with the minute-by-minute check,

@@ -5,7 +5,7 @@
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fleet::desired::model::Host;
 use fleet::desired::remote::RemoteError;
@@ -59,8 +59,12 @@ struct Fixture {
 impl Fixture {
     /// An engine whose settings onboard `native` at `addr`, expecting the certificate name `name`.
     async fn new(dir: tempfile::TempDir, addr: &str, name: &str) -> Self {
+        Self::with(dir, addr, name, INVENTORY).await
+    }
+
+    async fn with(dir: tempfile::TempDir, addr: &str, name: &str, inventory: &str) -> Self {
         let path = |p: &str| dir.path().join(p).display().to_string();
-        std::fs::write(path("fleet.toml"), INVENTORY).unwrap();
+        std::fs::write(path("fleet.toml"), inventory).unwrap();
         let settings = serde_json::json!({
             "inventoryPath": path("fleet.toml"),
             "nativeMetrics": {
@@ -188,9 +192,12 @@ async fn an_onboarded_machine_streams_through_an_outage_and_is_never_read_over_s
     assert!(connected(&f.machine("legacy")) && f.machine("legacy").native.is_none());
 
     server.kill().await.unwrap();
+    let killed = Instant::now();
     let down = f
         .wait("stale", |m| matches!(m.connection, MachineConnection::Stale { .. }))
         .await;
+    // The disconnect itself says so, well before the reading's age would.
+    assert!(killed.elapsed() < Duration::from_secs(6), "{:?}", killed.elapsed());
     let last = down.native.unwrap().reading.unwrap();
     assert!(last.stale && last.as_of >= first.as_of);
     f.poll_everything().await;
@@ -228,4 +235,77 @@ async fn an_unusable_entry_shows_its_error_and_no_ssh_fallback() {
         .await;
     assert_eq!(broken.native.unwrap().reading, None);
     f.poll_everything().await;
+}
+
+#[tokio::test]
+async fn leaving_demo_data_shows_no_reading_as_current_until_a_new_one_arrives() {
+    let dir = identities().await;
+    let (mut server, addr) = reporter(dir.path(), "127.0.0.1:0").await;
+    let f = Fixture::new(dir, &addr, "node.test").await;
+    f.wait("connected", connected).await;
+    f.engine.set_demo_mode(true).unwrap();
+    // The streams stop within one reconcile period.
+    tokio::time::sleep(Duration::from_millis(6500)).await;
+    server.kill().await.unwrap();
+    f.engine.set_demo_mode(false).unwrap();
+    let back = f.machine("native");
+    assert!(!connected(&back), "{:?}", back.connection);
+    assert!(back.native.unwrap().reading.unwrap().stale);
+}
+
+#[tokio::test]
+async fn a_loopback_reporter_does_not_make_a_host_this_mac() {
+    let dir = identities().await;
+    let (_server, addr) = reporter(dir.path(), "127.0.0.1:0").await;
+    let inventory = INVENTORY.replace("native-alias", "localhost");
+    let f = Fixture::with(dir, &addr, "node.test", &inventory).await;
+    // Nothing resolved where SSH to `localhost` goes, so the app can't call its checks local.
+    assert!(!f.wait("connected", connected).await.this_mac);
+}
+
+#[tokio::test]
+async fn an_inventory_check_over_the_api_lists_the_machine_it_left_out() {
+    let f = Fixture::new(tempfile::tempdir().unwrap(), "127.0.0.1:1", "node.test").await;
+    let listener = fleet::local_api::bind(0).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(fleet::local_api::serve(listener, f.engine.clone()));
+    let http = reqwest::Client::new();
+    let started = http
+        .post(format!("{base}/v1/checks"))
+        .json(&serde_json::json!({ "kind": "inventory" }))
+        .send()
+        .await
+        .unwrap();
+    let started: serde_json::Value = started.json().await.unwrap();
+    let id = started["check"]["id"].as_str().unwrap();
+    let done = async {
+        loop {
+            let check = http.get(format!("{base}/v1/checks/{id}")).send().await.unwrap();
+            let check: serde_json::Value = check.json().await.unwrap();
+            if check["check"]["status"] == "completed" {
+                return check;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let done = tokio::time::timeout(Duration::from_secs(10), done).await.unwrap();
+    assert_eq!(done["check"]["result"]["skipped"], serde_json::json!(["inv:native"]));
+    assert_eq!(f.fleet.world().reads, ["probe legacy"]);
+}
+
+#[test]
+fn a_misspelled_setting_stops_the_load_instead_of_leaving_machines_on_ssh() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let load = |settings: &str| {
+        std::fs::write(&path, settings).unwrap();
+        Engine::load(&path, Arc::new(MemorySecrets::default()))
+    };
+    let entry = r#"{ "identity": "reader", "machines": {} }"#;
+    for key in ["nativeMetric", "native_metrics", "NativeMetrics", "metrics"] {
+        let error = load(&format!(r#"{{ "{key}": {entry} }}"#)).unwrap_err().to_string();
+        assert!(error.contains(key), "{error}");
+    }
+    assert!(load(r#"{ "nativeMetrics": { "identity": "reader", "machine": {} } }"#).is_err());
+    assert!(load(&format!(r#"{{ "nativeMetrics": {entry}, "someLaterSetting": 1 }}"#)).is_ok());
 }

@@ -35,6 +35,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 # The dashboard's engine and its fakes, read against the real reporter.
 fleet = { path = "../fleet", features = ["test-support"] }
 proptest = "1.12"
+reqwest.workspace = true
 tempfile.workspace = true
 
 [lints]
