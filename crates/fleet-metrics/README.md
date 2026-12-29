@@ -29,7 +29,7 @@ D=$(mktemp -d)
 sh crates/fleet-metrics/test-identity.sh client reader.test "$D/reader"
 ```
 
-On each of four reporting machines, choose a distinct DNS alias for HOST
+On each reporting machine, choose a distinct DNS alias for HOST
 and set IP to that machine's Tailscale IPv4 address. These example values
 also work for a single-machine run in the same shell with the same D.
 On separate machines first set D with the two setup lines above.
@@ -76,9 +76,12 @@ addresses must belong to `tailscale0` or a macOS `utun` interface carrying
 a Tailscale IPv6 address. Keep clocks synchronized within three seconds.
 
 Only `/v1/metrics` upgrades. The service shares one sampler across at most
-eight connections, retains only the latest sample and ends the connection
-on client input. Handshakes, reads and writes have three-second deadlines,
-with 1 KiB frame and message limits. No incoming command is accepted.
+eight connections and retains only the latest sample. A text or binary
+application message from the client ends the connection. WebSocket control
+frames are supported. A Ping is answered with a Pong, an unsolicited Pong is
+ignored, and a Close is answered before the connection ends. Handshakes,
+reads and writes have three-second deadlines, with 1 KiB frame and message
+limits. No incoming command is accepted.
 
 Each stdout line is a validated v1 JSON sample. The following line illustrates
 the format with fictional values.
