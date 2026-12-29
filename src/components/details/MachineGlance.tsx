@@ -40,7 +40,7 @@ export function MachineGlance({ m, tailnetAsOf = null }: { m: MachineView; tailn
     : d.error
       ? { tone: "bad", value: "Couldn't check", sub: "the machine didn't answer" }
       : !d.checkedAt
-        ? { tone: "muted", value: "Not checked", sub: m.native ? "this app doesn't read it over SSH" : "Check now compares it with GitHub", hollow: true }
+        ? { tone: "muted", value: "Not checked", sub: m.native ? "not read over SSH" : "Check now compares it with GitHub", hollow: true }
         : pending > 0
           ? { tone: "busy", value: plural(pending, "change"), sub: `checked ${timeAgo(d.checkedAt, now)}` }
           : changes(d.plan).length > 0

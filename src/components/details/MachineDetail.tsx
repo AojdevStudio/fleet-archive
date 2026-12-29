@@ -167,7 +167,7 @@ function ConnectionNotice({ view, m, issue }: { view: FleetView; m: MachineView;
     case "stale":
       return (
         <Callout tone="warn" title={`Showing the last ${m.native ? "reading" : m.thisMac ? "local read" : "SSH read"}, from ${timeAgo(c.checkedAt, now)}`}>
-          {body(`${c.reason} ${m.native ? "Usage" : "Health"} below is not current.`)}
+          {body(`${c.reason} ${m.native ? "The usage shown" : "Health below"} is not current.`)}
         </Callout>
       );
     case "offline":

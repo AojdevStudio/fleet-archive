@@ -52,6 +52,8 @@ describe("a machine on Fleet's own connection", () => {
     const page = plain(text(<MachineDetail machine={machine} view={view} />, view));
     expect(page).toContain("Fleet connection Connected");
     expect(page).toContain("Not checked");
+    expect(page).toContain("Disk alerts need the disk's size");
+    expect(page).not.toContain("disk space below 10%");
     expect(page).not.toMatch(/In sync|No warnings|read over SSH every/);
     expect(plain(text(<MachineTable machines={[machine]} runnerLists="read" />, view))).toMatch(/37% 12(\.0)? GB free 345 GB free/);
   });

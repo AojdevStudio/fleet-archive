@@ -76,6 +76,7 @@ export function MachineMonitoring({ machine, view }: { machine: MachineView; vie
             <p className="text-[12px] text-ink-2">
               {pausedUntil ? `Desktop notifications paused until ${formatClock(pausedUntil)}. History and alerts continue.`
                 : disabled ? "Monitoring is disabled for this machine in the inventory."
+                : machine.native ? "Alerts after 3 minutes offline. Disk alerts need the disk's size, which this machine's connection doesn't send."
                 : "Alerts after 3 minutes offline or confirmed disk space below 10%. Maintenance pauses desktop notifications."}
             </p>
             {maintenance.isError && <ErrorText error={maintenance.error} className="mt-2" />}
