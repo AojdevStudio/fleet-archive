@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use chrono::{DateTime, Duration, Utc};
 use fleet_metrics::Sample;
 use fleet_metrics::endpoint::Endpoint;
+use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use ts_rs::TS;
 
 use crate::model::{Polled, Timed};
@@ -51,12 +53,44 @@ pub struct NativeEndpoint {
 /// Refuses onboarding settings under any key but `nativeMetrics`. The settings ignore keys they don't
 /// know, and ignoring this one would leave every machine it names on SSH. What the value holds
 /// decides, not how close the key's spelling is.
-pub(crate) fn check_key(settings: &serde_json::Value) -> Result<(), String> {
-    let onboards = |value: &serde_json::Value| value.get("identity").or(value.get("machines")).is_some();
-    let mut keys = settings.as_object().into_iter().flatten();
-    match keys.find(|(key, value)| *key != "nativeMetrics" && onboards(value)) {
+///
+/// Call it on settings that already loaded. It only adds a refusal: it reads every top-level entry,
+/// repeated ones too, and no value it can't interpret stops the load.
+pub(crate) fn check_keys(settings: &str) -> Result<(), String> {
+    let Entries(entries) = serde_json::from_str(settings).map_err(|e| e.to_string())?;
+    let onboards = |value: &RawValue| {
+        serde_json::from_str::<BTreeMap<String, IgnoredAny>>(value.get())
+            .is_ok_and(|fields| fields.contains_key("identity") || fields.contains_key("machines"))
+    };
+    match entries
+        .iter()
+        .find(|(key, value)| key != "nativeMetrics" && onboards(value))
+    {
         Some((key, _)) => Err(format!("\"{key}\" isn't a setting. Write nativeMetrics.")),
         None => Ok(()),
+    }
+}
+
+/// A JSON object's entries as written: none merged, and no value interpreted.
+struct Entries(Vec<(String, Box<RawValue>)>);
+
+impl<'de> Deserialize<'de> for Entries {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Object;
+        impl<'de> Visitor<'de> for Object {
+            type Value = Entries;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a settings object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Entries, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(Entries(entries))
+            }
+        }
+        deserializer.deserialize_map(Object)
     }
 }
 

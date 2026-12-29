@@ -7,7 +7,8 @@ license.workspace = true
 
 [dependencies]
 serde.workspace = true
-serde_json.workspace = true
+# Raw values let the settings check read entries without interpreting them.
+serde_json = { workspace = true, features = ["raw_value"] }
 schemars.workspace = true
 thiserror.workspace = true
 chrono.workspace = true

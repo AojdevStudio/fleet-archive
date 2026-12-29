@@ -306,8 +306,24 @@ fn a_misspelled_setting_stops_the_load_instead_of_leaving_machines_on_ssh() {
         let error = load(&format!(r#"{{ "{key}": {entry} }}"#)).unwrap_err().to_string();
         assert!(error.contains(key), "{error}");
     }
-    // A value only a strict parse refuses can't hide the key from the check.
-    assert!(load(&format!(r#"{{ "nativeMetric": {entry}, "other": 1e400 }}"#)).is_err());
-    assert!(load(r#"{ "nativeMetrics": { "identity": "reader", "machine": {} } }"#).is_err());
-    assert!(load(&format!(r#"{{ "nativeMetrics": {entry}, "someLaterSetting": 1 }}"#)).is_ok());
+    for refused in [
+        // Neither another value, a repeat nor its position hides an entry.
+        r#"{ "nativeMetric": ENTRY, "other": 1e400 }"#,
+        r#"{ "nativeMetric": ENTRY, "nativeMetric": null }"#,
+        r#"{ "nativeMetric": { "machines": {}, "extra": 1e400 } }"#,
+        r#"{ "nativeMetrics": ENTRY, "nativeMetrics": null }"#,
+        r#"{ "nativeMetrics": null, "nativeMetrics": ENTRY }"#,
+        r#"{ "nativeMetrics": ENTRY, "nativeMetric": ENTRY }"#,
+        r#"{ "nativeMetrics": { "identity": "reader", "machine": {} } }"#,
+    ] {
+        assert!(load(&refused.replace("ENTRY", entry)).is_err(), "{refused}");
+    }
+    for loads in [
+        "{}",
+        r#"{ "nativeMetrics": ENTRY, "someLaterSetting": 1 }"#,
+        r#"{ "nativeMetrics": null }"#,
+        r#"{ "other": 1e400, "ignoredPeers": ["a"], "later": { "name": "x" } }"#,
+    ] {
+        assert!(load(&loads.replace("ENTRY", entry)).is_ok(), "{loads}");
+    }
 }
