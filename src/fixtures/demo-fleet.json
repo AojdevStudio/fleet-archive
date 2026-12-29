@@ -218,6 +218,7 @@
         "uptimeSecs": 792000,
         "bootId": "demo-boot-session"
       },
+      "native": null,
       "diagnostics": {
         "asOf": "2026-10-03T11:54:00Z",
         "stale": true,
@@ -629,6 +630,7 @@
         "uptimeSecs": 792000,
         "bootId": "demo-boot-session"
       },
+      "native": null,
       "diagnostics": {
         "asOf": "2026-10-03T11:59:55Z",
         "stale": false,
@@ -823,6 +825,7 @@
         "uptimeSecs": 792000,
         "bootId": "demo-boot-session"
       },
+      "native": null,
       "diagnostics": {
         "asOf": "2026-10-03T11:59:56Z",
         "stale": false,
@@ -1002,6 +1005,7 @@
         "uptimeSecs": 792000,
         "bootId": "demo-boot-session"
       },
+      "native": null,
       "diagnostics": {
         "asOf": "2026-10-03T11:59:57Z",
         "stale": false,
@@ -1214,6 +1218,7 @@
         "uptimeSecs": 792000,
         "bootId": "demo-boot-session"
       },
+      "native": null,
       "diagnostics": {
         "asOf": "2026-10-03T11:59:56Z",
         "stale": false,
@@ -1558,6 +1563,7 @@
         "detail": "SSH permission denied. Check the host's SSH login and tailnet access."
       },
       "health": null,
+      "native": null,
       "diagnostics": null,
       "recording": {
         "cirro": {
@@ -1746,6 +1752,7 @@
         "uptimeSecs": 792000,
         "bootId": "demo-boot-session"
       },
+      "native": null,
       "diagnostics": {
         "asOf": "2026-10-03T11:59:55Z",
         "stale": false,
@@ -1940,6 +1947,7 @@
         "uptimeSecs": 792000,
         "bootId": "demo-boot-session"
       },
+      "native": null,
       "diagnostics": {
         "asOf": "2026-10-03T11:59:53Z",
         "stale": false,
@@ -2132,6 +2140,7 @@
         "uptimeSecs": 792000,
         "bootId": "demo-boot-session"
       },
+      "native": null,
       "diagnostics": {
         "asOf": "2026-10-03T11:59:54Z",
         "stale": false,
@@ -2677,6 +2686,7 @@
         "uptimeSecs": 792000,
         "bootId": "demo-boot-session"
       },
+      "native": null,
       "diagnostics": {
         "asOf": "2026-10-03T09:00:00Z",
         "stale": true,

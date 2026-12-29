@@ -14,24 +14,24 @@ interface Fact {
   hollow?: boolean;
 }
 
-/** Tailnet reachability, the last SSH read (a local read on this Mac), and inventory drift. */
+/** Tailnet reachability, the last read (Fleet's own connection, SSH, or local on this Mac), and inventory drift. */
 export function MachineGlance({ m, tailnetAsOf = null }: { m: MachineView; tailnetAsOf?: string | null }) {
   const now = useNow();
   const tailnet = tailnetFact(m, tailnetAsOf, now);
 
   const c = m.connection;
-  const ssh: Fact =
+  const read: Fact =
     c.kind === "connected"
       ? { tone: "ok", value: "Connected", sub: `read ${timeAgo(c.checkedAt, now)}` }
       : c.kind === "stale"
         ? { tone: "warn", value: "Stale", sub: `last read ${timeAgo(c.checkedAt, now)}`, hollow: true }
         : c.kind === "error"
-          ? { tone: "bad", value: m.thisMac ? "Couldn't read" : "Couldn't connect", sub: <CopyValue value={c.detail} label={m.thisMac ? "Error" : "SSH error"} truncate /> }
+          ? { tone: "bad", value: m.thisMac ? "Couldn't read" : "Couldn't connect", sub: <CopyValue value={c.detail} label={m.thisMac || m.native ? "Error" : "SSH error"} truncate /> }
           : c.kind === "offline"
             ? { tone: "muted", value: "Offline", sub: "machine is offline", hollow: true }
             : c.kind === "disabled"
               ? { tone: "muted", value: "Checks off", sub: "enabled = false in inventory", hollow: true }
-              : { tone: "muted", value: "Checking…", sub: "read automatically every minute", hollow: true };
+              : { tone: "muted", value: "Checking…", sub: m.native ? "waiting for the first reading" : "read automatically every minute", hollow: true };
 
   const d = m.desired;
   const pending = d ? changes(d.plan).filter((i) => !i.blocked).length : 0;
@@ -40,7 +40,7 @@ export function MachineGlance({ m, tailnetAsOf = null }: { m: MachineView; tailn
     : d.error
       ? { tone: "bad", value: "Couldn't check", sub: "the machine didn't answer" }
       : !d.checkedAt
-        ? { tone: "muted", value: "Not checked", sub: "Check now compares it with GitHub", hollow: true }
+        ? { tone: "muted", value: "Not checked", sub: m.native ? "this app doesn't read it over SSH" : "Check now compares it with GitHub", hollow: true }
         : pending > 0
           ? { tone: "busy", value: plural(pending, "change"), sub: `checked ${timeAgo(d.checkedAt, now)}` }
           : changes(d.plan).length > 0
@@ -50,7 +50,7 @@ export function MachineGlance({ m, tailnetAsOf = null }: { m: MachineView; tailn
   return (
     <StatStrip cols={3}>
       <Stat label="Tailnet" {...tailnet} />
-      <Stat label={m.thisMac ? "Local read" : "SSH"} {...ssh} />
+      <Stat label={m.native ? "Fleet connection" : m.thisMac ? "Local read" : "SSH"} {...read} />
       <Stat label="Inventory" {...inventory} />
     </StatStrip>
   );

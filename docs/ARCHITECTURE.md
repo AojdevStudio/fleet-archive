@@ -31,6 +31,11 @@ An unavailable metric remains null. Truncated responses, invalid numbers and inc
 lists fail the read. The runner probe checks only declared and legacy paths and native service
 state. No runner credential files are read.
 
+Hosts named in `nativeMetrics` skip that session. `engine_native.rs` holds one `fleet-metrics` stream
+open to each and records samples in `Observations::native`, apart from SSH reports. Automatic checks
+pass those hosts to `resolve_ssh_hosts` and `collect_snapshot_except` as hosts to leave alone, so
+no failure of the stream can lead to an SSH read.
+
 The same SSH session includes native machine diagnostics. `machine_diagnostics.rs` interprets
 selected facts from Tailscale, pmset, systemd/logind or Windows powercfg, alongside disk and runner
 facts. Only selected Tailscale preference fields are returned; raw preferences and private state

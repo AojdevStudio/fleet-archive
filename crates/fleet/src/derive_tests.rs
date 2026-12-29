@@ -3,6 +3,7 @@
 use crate::derive::*;
 use crate::model::*;
 use chrono::{DateTime, Duration, TimeZone, Utc};
+use proptest::prelude::*;
 
 fn now() -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2026, 10, 3, 12, 0, 0).unwrap()
@@ -1132,3 +1133,75 @@ mod tailnet;
 
 #[path = "derive_coverage_tests.rs"]
 mod coverage;
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(300))]
+
+    /// Whatever the stream, the tailnet and the inventory say, an onboarded machine's reading is
+    /// current exactly when it is recent and no failure followed it, and no earlier SSH read shows.
+    #[test]
+    fn a_native_reading_is_current_only_while_its_stream_works(
+        age in proptest::option::of(0_i64..30),
+        failed in any::<bool>(),
+        online in any::<bool>(),
+        tailnet_current in any::<bool>(),
+        enabled in any::<bool>(),
+    ) {
+        let (mut config, mut obs, mut plan) = demo();
+        prop_assert!(obs.machines.contains_key("inv:studio"));
+        let endpoint = crate::native::NativeEndpoint {
+            addr: "100.64.0.7:9443".into(),
+            name: "studio.test".into(),
+            trust: "ca.pem".into(),
+        };
+        config.native_metrics = Some(crate::native::NativeMetrics {
+            identity: "reader".into(),
+            machines: [("studio".to_string(), endpoint)].into(),
+        });
+        plan.host_checked_at.remove("studio");
+        if let Some(Ok(inventory)) = &mut plan.inventory {
+            for host in inventory.hosts.iter_mut().filter(|h| h.id == "studio") {
+                host.enabled = enabled;
+            }
+        }
+        for peer in &mut obs.tailscale.last_good_mut().unwrap().value.peers {
+            peer.online = online || peer.node_id != "nStudio";
+        }
+        if !tailnet_current {
+            obs.tailscale.record(Err(Timed::new(now(), "down".into())));
+        }
+        let mut stream = Polled::default();
+        if let Some(age) = age {
+            stream.record(Ok(Timed::new(ago(age), crate::native::NativeReading {
+                cpu_percent: 12.5,
+                memory_available_bytes: 4,
+                disk_free_bytes: 8,
+            })));
+        }
+        if failed {
+            stream.record(Err(Timed::new(now(), "disconnected".into())));
+        }
+        obs.native.insert("inv:studio".into(), stream);
+
+        let view = derive(&config, &obs, &plan, now(), DataSource::Live);
+        let studio = view.machines.iter().find(|m| m.desired.as_ref().is_some_and(|d| d.host.id == "studio")).unwrap();
+        let current = enabled && !failed && age.is_some_and(|a| a <= 10);
+        prop_assert_eq!(matches!(studio.connection, MachineConnection::Connected { .. }), current);
+        let reading = studio.native.as_ref().unwrap().reading.as_ref();
+        prop_assert_eq!(reading.map(|r| (r.as_of, r.stale)), age.map(|a| (ago(a), !current)));
+        let expected = match (enabled, current, tailnet_current && !online, age, failed) {
+            (false, ..) => "disabled",
+            (_, true, ..) => "connected",
+            (_, _, true, ..) => "offline",
+            (_, _, _, Some(_), _) => "stale",
+            (_, _, _, None, true) => "error",
+            (_, _, _, None, false) => "pending",
+        };
+        let shown = serde_json::to_value(&studio.connection).unwrap();
+        prop_assert_eq!(shown["kind"].as_str(), Some(expected));
+        prop_assert!(studio.health.is_none() && studio.diagnostics.is_none());
+        let desired = studio.desired.as_ref().unwrap();
+        prop_assert!(desired.checked_at.is_none() && desired.error.is_none() && desired.plan.is_empty());
+        prop_assert!(!view.issues.iter().any(|i| i.machine_id.as_ref() == Some(&studio.id) && i.title.contains("SSH")));
+    }
+}

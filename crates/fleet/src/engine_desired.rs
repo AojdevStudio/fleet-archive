@@ -31,7 +31,7 @@ use crate::desired::inventory::{default_inventory_path, load_inventory_from_env}
 use crate::desired::model::{FleetSnapshot, Host, Inventory, PlanItem, SshTransport};
 use crate::desired::operations::{self, Ops, Secrets};
 use crate::desired::remote::{FleetRemote, Transient};
-use crate::desired::state::collect_snapshot;
+use crate::desired::state::collect_snapshot_except;
 use crate::fleet_plan::{
     ChangeRequest, DoctorView, NodeMatch, OperationStatus, OperationView, host_identity_conflicts, reported_nodes,
 };
@@ -313,33 +313,40 @@ impl Engine {
         Ok(())
     }
 
-    /// Read-only: lists GitHub runners and probes every enabled host (or one).
+    /// Read-only: lists GitHub runners and probes every enabled host (or one), except those that
+    /// report over Fleet's own stream.
     pub async fn desired_refresh(self: &Arc<Self>, host: Option<String>) -> Result<(), EngineError> {
         let Ok(_guard) = self.desired_refresh_gate.try_lock() else {
             return Ok(());
         };
-        self.desired_refresh_inner(host).await
+        self.desired_refresh_inner(host, self.native_hosts()).await
     }
 
     /// Wait for an existing check, then perform and await the requested scope.
     pub(crate) async fn desired_refresh_wait(self: &Arc<Self>, host: Option<String>) -> Result<(), EngineError> {
         let _guard = self.desired_refresh_gate.lock().await;
-        self.desired_refresh_inner(host).await
+        self.desired_refresh_inner(host, self.native_hosts()).await
     }
 
-    /// Callers hold `desired_refresh_gate`, so checks never overlap.
-    async fn desired_refresh_inner(self: &Arc<Self>, host: Option<String>) -> Result<(), EngineError> {
+    /// Callers hold `desired_refresh_gate`, so checks never overlap. `unread` hosts aren't probed.
+    async fn desired_refresh_inner(
+        self: &Arc<Self>,
+        host: Option<String>,
+        unread: BTreeSet<String>,
+    ) -> Result<(), EngineError> {
         self.ensure_live_desired()?;
         let inventory = self.read_inventory().await?;
         self.desired.locked().refreshing = true;
         self.view_changed();
-        let this_mac = self.resolve_ssh_hosts(&inventory).await.this_mac;
-        let result = self.fresh_snapshot(&inventory, host.as_deref(), this_mac).await;
+        let this_mac = self.resolve_ssh_hosts(&inventory, &unread).await.this_mac;
+        let result = self
+            .fresh_snapshot(&inventory, host.as_deref(), this_mac, &unread)
+            .await;
         {
             let mut store = self.desired.locked();
             store.refreshing = false;
             if let Ok(snapshot) = &result {
-                store.merge_snapshot(&inventory, snapshot.clone(), host.as_deref());
+                store.merge_snapshot(&inventory, snapshot.clone(), host.as_deref(), &unread);
             }
         }
         self.view_changed();
@@ -349,10 +356,16 @@ impl Engine {
     /// Re-resolves every host's SSH target, off the async runtime, so the view
     /// can match aliases to tailnet machines without blocking. Each check and
     /// change routes by the result it gets back, never by the shared copy kept
-    /// for the view, which a concurrent check can replace.
-    pub(super) async fn resolve_ssh_hosts(&self, inventory: &Inventory) -> SshResolution {
+    /// for the view, which a concurrent check can replace. `skip` names hosts whose target isn't
+    /// resolved; the shared copy keeps what it had for them.
+    pub(super) async fn resolve_ssh_hosts(&self, inventory: &Inventory, skip: &BTreeSet<String>) -> SshResolution {
         let resolve = self.desired_io.resolve_ssh_transport.clone();
-        let targets: Vec<String> = inventory.hosts.iter().filter_map(|h| h.ssh_target.clone()).collect();
+        let targets: Vec<String> = inventory
+            .hosts
+            .iter()
+            .filter(|h| !skip.contains(&h.id))
+            .filter_map(|h| h.ssh_target.clone())
+            .collect();
         let resolved = run_blocking("resolve SSH hosts", move || {
             targets
                 .into_iter()
@@ -375,7 +388,20 @@ impl Engine {
             transports: resolved,
             account,
         };
-        self.desired.locked().ssh = resolution.clone();
+        let mut store = self.desired.locked();
+        let mut shared = resolution.clone();
+        for target in inventory
+            .hosts
+            .iter()
+            .filter(|h| skip.contains(&h.id))
+            .filter_map(|h| h.ssh_target.as_ref())
+        {
+            if let Some(kept) = store.ssh.transports.get(target) {
+                shared.transports.entry(target.clone()).or_insert_with(|| kept.clone());
+            }
+        }
+        store.ssh = shared;
+        drop(store);
         resolution
     }
 
@@ -384,12 +410,14 @@ impl Engine {
         inventory: &Inventory,
         host: Option<&str>,
         this_mac: BTreeSet<String>,
+        unread: &BTreeSet<String>,
     ) -> Result<FleetSnapshot, EngineError> {
         let (github, remote) = self.boundaries(inventory, this_mac);
         let inventory = inventory.clone();
         let host = host.map(str::to_string);
+        let unread = unread.clone();
         run_blocking("check the fleet", move || {
-            collect_snapshot(&inventory, github.as_ref(), remote.as_ref(), host.as_deref())
+            collect_snapshot_except(&inventory, github.as_ref(), remote.as_ref(), host.as_deref(), &unread)
         })
         .await?
         .map_err(|e| EngineError::NotFound(e.0))
@@ -415,7 +443,7 @@ impl Engine {
         let inventory = self.read_inventory().await?;
         self.desired.locked().doctor_running = true;
         self.view_changed();
-        let this_mac = self.resolve_ssh_hosts(&inventory).await.this_mac;
+        let this_mac = self.resolve_ssh_hosts(&inventory, &BTreeSet::new()).await.this_mac;
         let (github, remote) = self.boundaries(&inventory, this_mac);
         let scope = host.clone();
         let result = run_blocking("run the host checks", move || {
@@ -446,7 +474,7 @@ impl Engine {
     pub async fn desired_logs(&self, runner: String, lines: u32) -> Result<String, EngineError> {
         self.ensure_live_desired()?;
         let inventory = self.read_inventory().await?;
-        let this_mac = self.resolve_ssh_hosts(&inventory).await.this_mac;
+        let this_mac = self.resolve_ssh_hosts(&inventory, &BTreeSet::new()).await.this_mac;
         let (github, remote) = self.boundaries(&inventory, this_mac);
         let sleep = self.desired_io.sleep;
         run_blocking("read the runner log", move || {
@@ -469,15 +497,15 @@ impl Engine {
         let inventory = self.read_inventory().await?;
         let host_id = request_host(&request, &inventory)?;
         let host = inventory.find_host(&host_id).map_err(|e| EngineError::NotFound(e.0))?;
-        let ssh = self.resolve_ssh_hosts(&inventory).await;
+        let ssh = self.resolve_ssh_hosts(&inventory, &BTreeSet::new()).await;
         refuse_this_mac(&ssh, host)?;
         self.refuse_disabled(&request)?;
         let snapshot = self
-            .fresh_snapshot(&inventory, Some(&host_id), ssh.this_mac.clone())
+            .fresh_snapshot(&inventory, Some(&host_id), ssh.this_mac.clone(), &BTreeSet::new())
             .await?;
         self.desired
             .locked()
-            .merge_snapshot(&inventory, snapshot.clone(), Some(&host_id));
+            .merge_snapshot(&inventory, snapshot.clone(), Some(&host_id), &BTreeSet::new());
         self.view_changed();
 
         let mut review = build_review(&inventory, host, &request, &snapshot, ssh.logs_in_as_root(host))?;
@@ -607,7 +635,7 @@ impl Engine {
         }
         let host_id = request_host(&reviewed.request, &inventory)?;
         let host = inventory.find_host(&host_id).map_err(|e| EngineError::NotFound(e.0))?;
-        let ssh = self.resolve_ssh_hosts(&inventory).await;
+        let ssh = self.resolve_ssh_hosts(&inventory, &BTreeSet::new()).await;
         refuse_this_mac(&ssh, host)?;
         if host.ssh_transport == SshTransport::Openssh {
             let transport = host.ssh_target.as_ref().and_then(|target| ssh.transports.get(target));
@@ -620,11 +648,11 @@ impl Engine {
             }
         }
         let snapshot = self
-            .fresh_snapshot(&inventory, Some(&host_id), ssh.this_mac.clone())
+            .fresh_snapshot(&inventory, Some(&host_id), ssh.this_mac.clone(), &BTreeSet::new())
             .await?;
         self.desired
             .locked()
-            .merge_snapshot(&inventory, snapshot.clone(), Some(&host_id));
+            .merge_snapshot(&inventory, snapshot.clone(), Some(&host_id), &BTreeSet::new());
         let mut now = build_review(
             &inventory,
             host,
@@ -718,8 +746,10 @@ impl Engine {
                 }
             }
             engine.view_changed();
-            // Show the result against fresh facts, after any check already running.
-            if let Err(e) = engine.desired_refresh_wait(Some(host_id)).await {
+            // Show the result against fresh facts, after any check already running. The user asked
+            // for this change over SSH, so its host is read back even when it streams its metrics.
+            let _guard = engine.desired_refresh_gate.lock().await;
+            if let Err(e) = engine.desired_refresh_inner(Some(host_id), BTreeSet::new()).await {
                 tracing::warn!("check after a change failed: {e}");
             }
         });

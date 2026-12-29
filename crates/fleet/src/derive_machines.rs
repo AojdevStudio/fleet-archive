@@ -62,6 +62,7 @@ impl Checked {
 
 /// Inputs shared by every machine in one derivation.
 struct DeriveCtx<'a> {
+    native: Option<&'a crate::native::NativeMetrics>,
     obs: &'a Observations,
     plan: &'a FleetPlanInputs,
     inventory: &'a Inventory,
@@ -107,6 +108,7 @@ pub(super) fn assemble(
     };
     let owners = label_owners(inventory, gh);
     let ctx = DeriveCtx {
+        native: config.native_metrics.as_ref(),
         obs,
         plan,
         inventory,
@@ -260,7 +262,14 @@ fn slots<'a>(nodes: &NodeMatch<'a>, inventory: &'a Inventory, plan: &FleetPlanIn
 }
 
 fn machine_view(slot: &Slot<'_>, ctx: &DeriveCtx<'_>, matched: &mut HashSet<String>) -> MachineView {
-    let observation = observation(slot, ctx.obs);
+    let endpoint = ctx.native.and_then(|n| n.machines.get(&slot.host.id));
+    // An onboarded machine never shows an SSH read, not even one from before it was onboarded.
+    let observation = observation(slot, ctx.obs).filter(|_| endpoint.is_none());
+    let stream = ctx
+        .obs
+        .native
+        .get(&inventory_machine_key(&slot.host.id))
+        .filter(|_| endpoint.is_some() && slot.identity_error.is_none());
     let report = observation.and_then(|o| o.report.last_good());
     let tailnet_status = tailnet_status(slot, &ctx.plan.ssh_hosts, report.map(|r| &r.value), ctx.obs);
     // Only a fresh tailnet read for a host reached over the tailnet marks SSH offline.
@@ -272,7 +281,26 @@ fn machine_view(slot: &Slot<'_>, ctx: &DeriveCtx<'_>, matched: &mut HashSet<Stri
         } => slot.peer,
         _ => None,
     };
-    let observed_connection = connection(connection_peer, observation, ctx.now);
+    let observed_connection = if endpoint.is_some() {
+        let limits = (crate::native::STALE_AFTER, "No reading has arrived for a while.");
+        let streaming = connection(None, stream, limits, ctx.now);
+        // A current reading proves more than the tailnet's list. Without one, the list explains why.
+        match tailnet_status {
+            MachineTailnetStatus::Peer { stale: false, .. }
+                if !matches!(streaming, MachineConnection::Connected { .. }) =>
+            {
+                connection(slot.peer, stream, limits, ctx.now)
+            }
+            _ => streaming,
+        }
+    } else {
+        connection(
+            connection_peer,
+            observation.map(|o| &o.report),
+            (super::SSH_STALE_AFTER, "No recent SSH check."),
+            ctx.now,
+        )
+    };
     let observed = Observed {
         report,
         connected: matches!(observed_connection, MachineConnection::Connected { .. }),
@@ -303,7 +331,10 @@ fn machine_view(slot: &Slot<'_>, ctx: &DeriveCtx<'_>, matched: &mut HashSet<Stri
     });
 
     let mut runners = inventory_runners(slot, ctx, &observed, matched);
-    let mut desired = machine_desired(slot.host, ctx.plan, ctx.checked);
+    let mut desired = machine_desired(slot.host, ctx.plan, compared(slot.host, ctx));
+    if unread(slot.host, ctx) {
+        desired.error = None;
+    }
     if let Some(error) = &slot.identity_error {
         desired.error = Some(error.clone());
         desired.pending_changes = 0;
@@ -329,6 +360,7 @@ fn machine_view(slot: &Slot<'_>, ctx: &DeriveCtx<'_>, matched: &mut HashSet<Stri
         slot.host.slopalytics,
         &ctx.obs.slopalytics,
         match &connection {
+            _ if endpoint.is_some() => Some(Err(crate::native::NO_CIRRO)),
             MachineConnection::Connected { .. } => report.map(|r| Ok(&r.value.cirro)),
             MachineConnection::Stale { reason, .. } => Some(Err(reason.as_str())),
             MachineConnection::Error { detail } => Some(Err(detail.as_str())),
@@ -361,6 +393,7 @@ fn machine_view(slot: &Slot<'_>, ctx: &DeriveCtx<'_>, matched: &mut HashSet<Stri
         this_mac: slot.this_mac,
         connection,
         health,
+        native: endpoint.map(|e| crate::native::NativeView::new(e, stream, !fresh)),
         diagnostics: report.map(|r| crate::machine_diagnostics::MachineDiagnostics {
             as_of: r.at,
             stale: !fresh,
@@ -373,6 +406,17 @@ fn machine_view(slot: &Slot<'_>, ctx: &DeriveCtx<'_>, matched: &mut HashSet<Stri
         desired: Some(desired),
         kind: slot.host.kind,
     }
+}
+
+/// Whether nothing has compared this onboarded host with the inventory. A reviewed change still
+/// reads it over SSH, and then its comparison shows with its age.
+fn unread(host: &Host, ctx: &DeriveCtx<'_>) -> bool {
+    ctx.native.is_some_and(|n| n.machines.contains_key(&host.id)) && !ctx.plan.host_checked_at.contains_key(&host.id)
+}
+
+/// The last check, unless it left this host out.
+fn compared<'a>(host: &Host, ctx: &DeriveCtx<'a>) -> Option<&'a Checked> {
+    ctx.checked.filter(|_| !unread(host, ctx))
 }
 
 /// How the machine shows on the tailnet. Live state comes only from the current tailnet read.
@@ -440,12 +484,12 @@ fn inventory_runners(
     let DeriveCtx {
         plan,
         inventory,
-        checked,
         gh,
         owners,
         now,
         ..
     } = *ctx;
+    let checked = compared(slot.host, ctx);
     let host = slot.host;
     let mut runners: Vec<RunnerView> = Vec::new();
     let org = inventory.organization.name.to_lowercase();

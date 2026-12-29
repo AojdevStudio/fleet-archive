@@ -17,6 +17,8 @@ tracing.workspace = true
 ts-rs.workspace = true
 # Only the scheduler's pure core: the broker's wire types, without SQLite, clap or sysinfo.
 fleet-sched = { path = "../fleet-sched", default-features = false }
+# Only the stream's client, without the worker's readers.
+fleet-metrics = { path = "../fleet-metrics", default-features = false }
 futures = "0.3"
 url = "2"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }

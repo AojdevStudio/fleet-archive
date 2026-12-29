@@ -66,7 +66,8 @@ impl Engine {
     }
 
     /// Read health and runner state of enabled inventory hosts, with at most four concurrent SSH sessions.
-    /// The host that is this Mac is read locally instead.
+    /// The host that is this Mac is read locally instead, and one that reports over Fleet's own
+    /// stream isn't read here at all.
     /// Concurrent refresh requests coalesce; failures preserve the last good data.
     pub async fn poll_machines(&self) {
         let Ok(_poll) = self.machine_poll.try_lock() else {
@@ -91,7 +92,8 @@ impl Engine {
         let Ok(inventory) = self.read_inventory().await else {
             return;
         };
-        let this_mac = self.resolve_ssh_hosts(&inventory).await.this_mac;
+        let native = self.native_hosts();
+        let this_mac = self.resolve_ssh_hosts(&inventory, &native).await.this_mac;
         let view = self.view();
         let mut targets = view
             .machines
@@ -104,7 +106,7 @@ impl Engine {
             })
             // Only a current tailnet read can say a peer is offline. A failed one leaves it read.
             .filter(|(host, offline, stale)| this_mac.contains(&host.id) || !offline || *stale)
-            .filter(|(host, ..)| host.enabled)
+            .filter(|(host, ..)| host.enabled && !native.contains(&host.id))
             .filter(|(host, ..)| inventory.hosts.contains(host))
             .map(|(host, offline, _)| (offline, inventory_machine_key(&host.id), host))
             .collect::<Vec<_>>();

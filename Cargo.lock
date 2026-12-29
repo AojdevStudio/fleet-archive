@@ -1280,6 +1280,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "fleet",
+ "fleet-metrics",
  "fleet-sched",
  "futures",
  "proptest",
@@ -1306,6 +1307,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "fleet",
  "fleet-sched",
  "futures-util",
  "if-addrs",

@@ -45,6 +45,9 @@ pub struct AppConfig {
     /// The Fleet broker whose board the app reads. None reads nothing.
     #[serde(default)]
     pub broker: Option<crate::broker::BrokerSetting>,
+    /// Machines read over Fleet's own stream instead of SSH. Edited by hand, read at launch.
+    #[serde(default)]
+    pub native_metrics: Option<crate::native::NativeMetrics>,
 }
 
 impl AppConfig {
@@ -68,6 +71,7 @@ impl Default for AppConfig {
             slopalytics_url: None,
             t3_project: None,
             broker: None,
+            native_metrics: None,
         }
     }
 }
@@ -279,6 +283,8 @@ pub struct Observations {
     pub github: BTreeMap<String, OrgObservation>,
     /// Keyed by [`inventory_machine_key`].
     pub machines: BTreeMap<String, MachineObservation>,
+    /// Streams from onboarded machines, by the same key.
+    pub native: BTreeMap<String, Polled<crate::native::NativeReading>>,
     /// The runner-up coordinator, when the inventory names one.
     pub pools: Option<PoolsObservation>,
     /// The Slopalytics PR evidence for the Recording rows.
@@ -691,6 +697,10 @@ pub struct MachineView {
     pub this_mac: bool,
     pub connection: MachineConnection,
     pub health: Option<HealthView>,
+    /// Set when the machine reports over Fleet's own stream. Then `connection` is that stream's
+    /// state, and `health` and `diagnostics` are None because no SSH read fills them.
+    #[serde(default)]
+    pub native: Option<crate::native::NativeView>,
     pub diagnostics: Option<crate::machine_diagnostics::MachineDiagnostics>,
     /// Cirro on the machine and its PR evidence from Slopalytics.
     pub recording: crate::recording::RecordingView,
@@ -738,7 +748,7 @@ pub enum MachineTailnetStatus {
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum MachineConnection {
-    /// A recent successful read over SSH.
+    /// A recent successful read: over SSH, on this Mac, or from Fleet's own stream.
     Connected {
         checked_at: DateTime<Utc>,
     },

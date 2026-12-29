@@ -127,6 +127,8 @@ mod issues;
 mod machines;
 #[path = "engine_monitoring.rs"]
 mod monitoring;
+#[path = "engine_native.rs"]
+mod native;
 #[path = "engine_orgs.rs"]
 mod orgs;
 #[path = "engine_pools.rs"]

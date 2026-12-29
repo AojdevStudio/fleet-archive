@@ -138,8 +138,13 @@ impl MachineState {
         }
         let muted = self.muted(now);
         self.observe_network(m, network_at, muted, &mut changes);
-        // This Mac is read locally, so it has no SSH to lose or recover.
-        if !m.this_mac {
+        if m.native.is_some() {
+            // Nothing reads it over SSH, so an outage from before it was onboarded can't end.
+            self.ssh_available = None;
+            self.ssh_failing_since = None;
+            self.ssh_failing_at = None;
+        } else if !m.this_mac {
+            // This Mac is read locally, so it has no SSH to lose or recover.
             self.observe_ssh(&m.connection, now, &mut changes);
         }
         if let Some(health) = m

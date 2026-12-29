@@ -99,6 +99,26 @@ Health and inventory runner paths are read over SSH every minute, with at most f
 a time. A failed or overdue check keeps the last successful values, marked stale; a metric that
 can't be collected shows as unknown. Busy/idle and job details come from GitHub.
 
+**Fleet's own connection.** A machine that runs the [metrics reporter](crates/fleet-metrics/README.md)
+can send CPU, available memory and free disk over a mutually authenticated WebSocket instead. Name
+it in the app's `config.json` while the app is closed, keyed by its inventory host `id`:
+
+```json
+"nativeMetrics": {
+  "identity": "/path/to/reader",
+  "machines": {
+    "build-linux-01": { "addr": "100.64.0.7:9443", "name": "build-linux-01.test", "trust": "/path/to/build-linux-01/ca.pem" }
+  }
+}
+```
+
+The app then never reads that machine over SSH by itself: not at launch, not every minute and not
+on **Check now**. When the connection fails, the last reading shows with its age, and SSH isn't
+used instead. The connection carries no health, drift, uptime, runner service or disk capacity, so
+those show as not checked, and low-disk alerts don't run for that machine. Two things still use SSH: what
+you start for one machine (**Run checks**, logs and change reviews), and the runner-up pool read
+when that machine is the pools' coordinator or tart host. Remove the entry to go back to SSH.
+
 **Machine diagnostics** on each machine pane covers Tailscale, SSH and startup, power settings,
 SSH identity, disk capacity and runner services. It runs with the minute-by-minute check,
 including on machines without runners, and current warnings appear in the runner overview. macOS

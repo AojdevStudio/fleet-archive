@@ -1,7 +1,7 @@
 //! What the engine keeps between desired-state calls: the cached inventory,
 //! the last check, doctor results, pending reviews and the running change.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -121,7 +121,14 @@ impl DesiredStore {
 
     /// Records a fresh check of every selected host, or of one host. A
     /// host-scoped check refreshes GitHub fully, and that one host.
-    pub(super) fn merge_snapshot(&mut self, inventory: &Inventory, fresh: FleetSnapshot, host: Option<&str>) {
+    /// An `unread` host keeps no check time, which is how the view knows nothing was compared.
+    pub(super) fn merge_snapshot(
+        &mut self,
+        inventory: &Inventory,
+        fresh: FleetSnapshot,
+        host: Option<&str>,
+        unread: &BTreeSet<String>,
+    ) {
         let now = Utc::now();
         match (&mut self.snapshot, host) {
             (Some(current), Some(host_id)) => {
@@ -137,7 +144,11 @@ impl DesiredStore {
                 current.value.github_error = fresh.github_error;
                 current.value.policy_errors = fresh.policy_errors;
                 current.checked_at = now;
-                current.host_checked_at.insert(host_id.to_string(), now);
+                if unread.contains(host_id) {
+                    current.host_checked_at.remove(host_id);
+                } else {
+                    current.host_checked_at.insert(host_id.to_string(), now);
+                }
             }
             _ => {
                 let scoped_hosts: Vec<String> = inventory
@@ -147,7 +158,11 @@ impl DesiredStore {
                 self.snapshot = Some(Snapshot {
                     value: fresh,
                     checked_at: now,
-                    host_checked_at: scoped_hosts.into_iter().map(|h| (h, now)).collect(),
+                    host_checked_at: scoped_hosts
+                        .into_iter()
+                        .filter(|h| !unread.contains(h))
+                        .map(|h| (h, now))
+                        .collect(),
                 });
             }
         }
@@ -191,7 +206,7 @@ impl Engine {
             .and_then(|loaded| loaded.as_ref().ok())
             .map(|inventory| crate::this_mac::hosts(inventory, &store.ssh.transports, store.ssh.account))
             .unwrap_or_default();
-        FleetPlanInputs {
+        let mut plan = FleetPlanInputs {
             inventory_path: path.display().to_string(),
             inventory,
             snapshot: store.snapshot.as_ref().map(|s| s.value.clone()),
@@ -208,6 +223,9 @@ impl Engine {
             refreshing: store.refreshing,
             doctor_running: store.doctor_running,
             operation: store.operation.clone(),
-        }
+        };
+        drop(store);
+        self.add_native_routes(&mut plan);
+        plan
     }
 }

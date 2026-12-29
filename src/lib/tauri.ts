@@ -45,7 +45,7 @@ async function updateConfig(cmd: string, args?: Record<string, unknown>): Promis
 export const commands = {
   getFleet: (): Promise<FleetView> => (isTauri ? invoke("get_fleet") : Promise.resolve(previewFleet())),
   getConfig: (): Promise<AppConfig> =>
-    isTauri ? invoke("get_config") : Promise.resolve({ orgs: [], machinePreferences: {}, demoMode: true, localApi: false, desktopNotifications: false, seeThrough: 50, inventoryPath: null, slopalyticsUrl: null, t3Project: null, broker: null }),
+    isTauri ? invoke("get_config") : Promise.resolve({ orgs: [], machinePreferences: {}, demoMode: true, localApi: false, desktopNotifications: false, seeThrough: 50, inventoryPath: null, slopalyticsUrl: null, t3Project: null, broker: null, nativeMetrics: null }),
   readProjects: (): Promise<FleetProjectsRead> => (isTauri ? invoke("read_projects") : Promise.resolve({ settingsRevision: previewFleet().settingsRevision, view: previewProjects() })),
   /** The last saved health and drift answer. Reads one local file and asks no machine. */
   readChecks: async (): Promise<FleetChecksRead> => (isTauri ? invoke("read_checks") : { settingsRevision: previewFleet().settingsRevision, view: await previewChecks() }),

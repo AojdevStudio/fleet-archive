@@ -2,8 +2,9 @@ import { useMutation } from "@tanstack/react-query";
 import type { FleetView } from "../../bindings/FleetView";
 import type { HealthView } from "../../bindings/HealthView";
 import type { JobView } from "../../bindings/JobView";
+import type { MachineView } from "../../bindings/MachineView";
 import type { RunnerView } from "../../bindings/RunnerView";
-import { memoryUsedFraction, primaryDisk, diskUsedFraction } from "../../lib/health";
+import { machineUse, memoryUsedFraction, primaryDisk, diskUsedFraction } from "../../lib/health";
 import { useNow } from "../../hooks";
 import { byteUnits, formatBytes, formatClock, formatPercent, timeAgo } from "../../lib/format";
 import { driftText, isBuiltinLabel } from "../../lib/desired";
@@ -179,6 +180,23 @@ export function HealthMeters({ h }: { h: HealthView }) {
       >
         <MeterSlot fraction={diskUsedFraction(disk)} stale={h.stale} />
       </Stat>
+    </StatStrip>
+  );
+}
+
+/** What a machine reports over Fleet's own connection: free space without a capacity to compare it with. */
+export function NativeMeters({ machine }: { machine: MachineView }) {
+  const now = useNow();
+  const use = machineUse(machine);
+  if (!use) return null;
+  const asOf = use.stale && <span className="shrink-0 text-[11px] text-warn">as of {timeAgo(use.asOf, now)}</span>;
+  return (
+    <StatStrip cols={3}>
+      <Stat label="CPU" aside={asOf} stale={use.stale} value={use.cpu.text} sub="of all cores">
+        <MeterSlot fraction={use.cpu.used} stale={use.stale} />
+      </Stat>
+      <Stat label="Memory" aside={asOf} stale={use.stale} value={use.memory.text} sub="total not reported" />
+      <Stat label="Disk" aside={asOf} stale={use.stale} value={use.disk.text} sub="total not reported" />
     </StatStrip>
   );
 }
